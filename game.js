@@ -27,8 +27,71 @@
     backingHeight: LOGICAL_HEIGHT,
   };
 
-  // Core simulation state (ready for future instruments, weather fronts, and gameplay systems)
-  const state = {
+  // Centralized game state enum
+  const GameStates = Object.freeze({
+    MENU: "MENU",
+    LEVEL_1: "LEVEL_1",
+    LEVEL_2: "LEVEL_2",
+    WIN: "WIN",
+    LOSE: "LOSE",
+  });
+
+  const DEFAULT_ATTEMPTS = 3;
+
+  // Baseline level definitions used by resetLevel() to populate targetWeather cleanly
+  const LEVEL_CONFIGS = Object.freeze({
+    1: {
+      level: 1,
+      state: GameStates.LEVEL_1,
+      targetWeather: Object.freeze({
+        condition: "CLEAR",
+        label: "Coastal Breeze",
+        windSpeed: 12.4,
+        windDirectionDeg: 90,
+        pressureHpa: 1016,
+        humidityPct: 58,
+      }),
+    },
+    2: {
+      level: 2,
+      state: GameStates.LEVEL_2,
+      targetWeather: Object.freeze({
+        condition: "SQUALL",
+        label: "Approaching Squall",
+        windSpeed: 28.0,
+        windDirectionDeg: 225,
+        pressureHpa: 998,
+        humidityPct: 84,
+      }),
+    },
+  });
+
+  function createTargetWeather(levelNumber) {
+    const config = LEVEL_CONFIGS[levelNumber] || LEVEL_CONFIGS[1];
+    return { ...config.targetWeather };
+  }
+
+  function createLevelEntities(levelNumber) {
+    const windMultiplier = levelNumber === 2 ? 1.65 : 1;
+    return {
+      stars: createStars(42),
+      windStreaks: createWindStreaks(levelNumber === 2 ? 24 : 18, windMultiplier),
+      sensors: [],
+      particles: [],
+    };
+  }
+
+  // Centralized game state & global simulation data
+  const gameState = {
+    status: GameStates.MENU,
+    score: 0,
+    timer: 0,
+    currentLevel: 1,
+    attemptsLeft: DEFAULT_ATTEMPTS,
+    targetWeather: createTargetWeather(1),
+    deployedSensor: null,
+
+    // Runtime & rendering metrics
     elapsed: 0,
     dt: 0,
     rawDt: 0,
@@ -36,13 +99,19 @@
     fpsSmooth: 60,
     frameCount: 0,
     uiSyncTimer: 0,
+
+    // Ambient atmosphere state
     windSpeed: 12.4, // knots (baseline ambient breeze)
     windAngle: 0,
     anemometerPhase: 0,
     radarPhase: 0,
-    stars: createStars(42),
-    windStreaks: createWindStreaks(18),
+
+    // All dynamic/drawable world entities
+    entities: createLevelEntities(1),
   };
+
+  let listenersBound = false;
+  let resizeObserver = null;
 
   function createStars(count) {
     const stars = [];
@@ -62,18 +131,45 @@
     return stars;
   }
 
-  function createWindStreaks(count) {
+  function createWindStreaks(count, speedMultiplier = 1) {
     const streaks = [];
     for (let i = 0; i < count; i += 1) {
       streaks.push({
         x: (i / count) * LOGICAL_WIDTH,
         y: 90 + ((i * 53) % 300),
         length: 28 + (i % 4) * 18,
-        speed: 48 + (i % 5) * 18,
+        speed: (48 + (i % 5) * 18) * speedMultiplier,
         alpha: 0.08 + (i % 3) * 0.05,
       });
     }
     return streaks;
+  }
+
+  /**
+   * Resets all level-scoped state and entities cleanly without duplicating event listeners.
+   */
+  function resetLevel(levelNumber = 1) {
+    const normalizedLevel = LEVEL_CONFIGS[levelNumber] ? levelNumber : 1;
+    const config = LEVEL_CONFIGS[normalizedLevel];
+
+    gameState.currentLevel = normalizedLevel;
+    gameState.status = config.state;
+    if (normalizedLevel === 1) {
+      gameState.score = 0;
+    }
+    gameState.timer = 0;
+    gameState.attemptsLeft = DEFAULT_ATTEMPTS;
+    gameState.targetWeather = createTargetWeather(normalizedLevel);
+    gameState.deployedSensor = null;
+
+    // Reset weather instrument kinematics and transient entity collections
+    gameState.windSpeed = gameState.targetWeather.windSpeed;
+    gameState.windAngle = 0;
+    gameState.anemometerPhase = 0;
+    gameState.radarPhase = 0;
+    gameState.entities = createLevelEntities(normalizedLevel);
+
+    updateDomReadout();
   }
 
   function resizeCanvas() {
@@ -111,34 +207,42 @@
     }
     if (telemetrySummaryEl) {
       telemetrySummaryEl.textContent =
-        `${LOGICAL_WIDTH} × ${LOGICAL_HEIGHT} · ${Math.round(state.fpsSmooth)} FPS`;
+        `${gameState.status} · LVL ${gameState.currentLevel} · ${Math.round(gameState.fpsSmooth)} FPS`;
     }
   }
 
   function update(dt) {
-    state.elapsed += dt;
-    state.dt = dt;
-    state.frameCount += 1;
+    gameState.elapsed += dt;
+    gameState.dt = dt;
+    gameState.frameCount += 1;
 
-    // Smooth ambient breeze oscillation
-    state.windSpeed = 12.4 + Math.sin(state.elapsed * 0.55) * 3.1 + Math.sin(state.elapsed * 1.4) * 0.9;
-    state.windAngle = Math.sin(state.elapsed * 0.4) * 0.22;
-    state.anemometerPhase += dt * (1.8 + state.windSpeed * 0.26);
-    state.radarPhase = (state.radarPhase + dt * 0.65) % 1;
+    // Advance level timer only during active play states
+    if (gameState.status === GameStates.LEVEL_1 || gameState.status === GameStates.LEVEL_2) {
+      gameState.timer += dt;
+    }
+
+    // Smooth ambient breeze oscillation around current target weather wind speed
+    const baseWind = gameState.targetWeather ? gameState.targetWeather.windSpeed : 12.4;
+    gameState.windSpeed =
+      baseWind + Math.sin(gameState.elapsed * 0.55) * 3.1 + Math.sin(gameState.elapsed * 1.4) * 0.9;
+    gameState.windAngle = Math.sin(gameState.elapsed * 0.4) * 0.22;
+    gameState.anemometerPhase += dt * (1.8 + gameState.windSpeed * 0.26);
+    gameState.radarPhase = (gameState.radarPhase + dt * 0.65) % 1;
 
     // Advance drifting wind streaks
-    for (let i = 0; i < state.windStreaks.length; i += 1) {
-      const streak = state.windStreaks[i];
-      streak.x += (streak.speed + state.windSpeed * 3.5) * dt;
+    const { windStreaks } = gameState.entities;
+    for (let i = 0; i < windStreaks.length; i += 1) {
+      const streak = windStreaks[i];
+      streak.x += (streak.speed + gameState.windSpeed * 3.5) * dt;
       if (streak.x - streak.length > LOGICAL_WIDTH) {
         streak.x = -streak.length;
       }
     }
 
     // Throttle DOM text updates to keep the loop clean
-    state.uiSyncTimer += dt;
-    if (state.uiSyncTimer >= 0.2) {
-      state.uiSyncTimer = 0;
+    gameState.uiSyncTimer += dt;
+    if (gameState.uiSyncTimer >= 0.2) {
+      gameState.uiSyncTimer = 0;
       updateDomReadout();
     }
   }
@@ -186,9 +290,10 @@
 
   function drawStars() {
     ctx.save();
-    for (let i = 0; i < state.stars.length; i += 1) {
-      const star = state.stars[i];
-      const twinkle = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(state.elapsed * 1.3 + star.phase));
+    const { stars } = gameState.entities;
+    for (let i = 0; i < stars.length; i += 1) {
+      const star = stars[i];
+      const twinkle = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(gameState.elapsed * 1.3 + star.phase));
       ctx.fillStyle = `rgba(210, 232, 255, ${twinkle.toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
@@ -200,8 +305,9 @@
   function drawWindStreaks() {
     ctx.save();
     ctx.lineCap = "round";
-    for (let i = 0; i < state.windStreaks.length; i += 1) {
-      const streak = state.windStreaks[i];
+    const { windStreaks } = gameState.entities;
+    for (let i = 0; i < windStreaks.length; i += 1) {
+      const streak = windStreaks[i];
       const grad = ctx.createLinearGradient(
         streak.x - streak.length,
         streak.y,
@@ -258,8 +364,8 @@
     const baseY = horizonY;
 
     // Expanding sensor radar pulse
-    const pulseRadius = 26 + state.radarPhase * 150;
-    const pulseAlpha = (1 - state.radarPhase) * 0.34;
+    const pulseRadius = 26 + gameState.radarPhase * 150;
+    const pulseAlpha = (1 - gameState.radarPhase) * 0.34;
     ctx.save();
     ctx.strokeStyle = `rgba(76, 201, 240, ${pulseAlpha.toFixed(3)})`;
     ctx.lineWidth = 1.5;
@@ -320,7 +426,7 @@
     ctx.stroke();
 
     for (let i = 0; i < 3; i += 1) {
-      const angle = state.anemometerPhase + (i * Math.PI * 2) / 3;
+      const angle = gameState.anemometerPhase + (i * Math.PI * 2) / 3;
       const cupOffsetX = Math.cos(angle) * 14;
       const cupScale = 0.65 + 0.35 * (Math.sin(angle) * 0.5 + 0.5);
       ctx.strokeStyle = "rgba(184, 212, 245, 0.75)";
@@ -348,7 +454,7 @@
 
     ctx.save();
     ctx.translate(vaneX, vaneY);
-    ctx.rotate(state.windAngle);
+    ctx.rotate(gameState.windAngle);
     ctx.strokeStyle = "#e6f1ff";
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -365,7 +471,7 @@
     ctx.restore();
 
     // Top beacon
-    const beaconGlow = 0.55 + 0.45 * Math.sin(state.elapsed * 3.2);
+    const beaconGlow = 0.55 + 0.45 * Math.sin(gameState.elapsed * 3.2);
     ctx.fillStyle = `rgba(76, 201, 240, ${beaconGlow.toFixed(3)})`;
     ctx.beginPath();
     ctx.arc(cx, baseY - 142, 4.5, 0, Math.PI * 2);
@@ -410,26 +516,31 @@
 
     ctx.fillStyle = "#4cc9f0";
     ctx.font = '500 11.5px "Cascadia Code", Consolas, monospace';
-    ctx.fillText("SIMULATION G0281 CORE · ONLINE", 40, 70);
+    ctx.fillText(`SIMULATION G0281 CORE · ${gameState.status}`, 40, 70);
 
     // Compact live telemetry panel in top-right
     ctx.textAlign = "right";
     ctx.fillStyle = "rgba(230, 241, 255, 0.9)";
     ctx.font = '500 12px "Cascadia Code", Consolas, monospace';
-    ctx.fillText(`WIND  ${state.windSpeed.toFixed(1)} KT`, LOGICAL_WIDTH - 40, 50);
+    ctx.fillText(`SCORE ${String(gameState.score).padStart(4, "0")} · LVL ${gameState.currentLevel}`, LOGICAL_WIDTH - 40, 50);
     ctx.fillStyle = "rgba(142, 169, 204, 0.9)";
-    ctx.fillText(`DT    ${(state.dt * 1000).toFixed(1)} MS`, LOGICAL_WIDTH - 40, 68);
-    ctx.fillText(`DPR   ${viewport.dpr.toFixed(2)}x`, LOGICAL_WIDTH - 40, 86);
+    ctx.fillText(`ATTEMPTS ${gameState.attemptsLeft} · T ${gameState.timer.toFixed(1)}S`, LOGICAL_WIDTH - 40, 68);
+    ctx.fillText(`WIND ${gameState.windSpeed.toFixed(1)} KT · DPR ${viewport.dpr.toFixed(2)}x`, LOGICAL_WIDTH - 40, 86);
 
     // Footer status inside canvas
     ctx.textAlign = "left";
     ctx.fillStyle = "rgba(142, 169, 204, 0.72)";
     ctx.font = '500 11px "Cascadia Code", Consolas, monospace';
-    ctx.fillText(`LOGICAL ${LOGICAL_WIDTH}×${LOGICAL_HEIGHT}`, 40, LOGICAL_HEIGHT - 36);
+    const sensorLabel = gameState.deployedSensor ? "DEPLOYED" : "NONE";
+    ctx.fillText(
+      `LOGICAL ${LOGICAL_WIDTH}×${LOGICAL_HEIGHT} · SENSOR: ${sensorLabel}`,
+      40,
+      LOGICAL_HEIGHT - 36
+    );
 
     ctx.textAlign = "right";
     ctx.fillText(
-      `FRAME ${String(state.frameCount).padStart(6, "0")} · T+${state.elapsed.toFixed(1)}s`,
+      `FRAME ${String(gameState.frameCount).padStart(6, "0")} · DT ${(gameState.dt * 1000).toFixed(1)}MS`,
       LOGICAL_WIDTH - 40,
       LOGICAL_HEIGHT - 36
     );
@@ -457,11 +568,11 @@
 
     // Clamped delta time to prevent simulation instability after tab switches
     const dt = Math.min(rawDt, MAX_DT);
-    state.rawDt = rawDt;
+    gameState.rawDt = rawDt;
 
     if (rawDt > 0) {
-      state.fps = 1 / rawDt;
-      state.fpsSmooth = state.fpsSmooth * 0.92 + state.fps * 0.08;
+      gameState.fps = 1 / rawDt;
+      gameState.fpsSmooth = gameState.fpsSmooth * 0.92 + gameState.fps * 0.08;
     }
 
     update(dt);
@@ -470,18 +581,38 @@
     window.requestAnimationFrame(loop);
   }
 
-  function init() {
-    resizeCanvas();
+  function bindEvents() {
+    if (listenersBound) {
+      return;
+    }
+    listenersBound = true;
+
     window.addEventListener("resize", resizeCanvas);
 
     if (typeof ResizeObserver === "function") {
-      const observer = new ResizeObserver(resizeCanvas);
-      observer.observe(canvasStage);
+      resizeObserver = new ResizeObserver(resizeCanvas);
+      resizeObserver.observe(canvasStage);
     }
+  }
+
+  function init() {
+    resizeCanvas();
+    bindEvents();
+
+    // Start in MENU with clean initial state and entities
+    gameState.status = GameStates.MENU;
+    updateDomReadout();
 
     render();
     window.requestAnimationFrame(loop);
   }
+
+  // Expose controlled API for inspection and upcoming UI/state hooks
+  window.WeatherStation = Object.freeze({
+    GameStates,
+    gameState,
+    resetLevel,
+  });
 
   init();
 })();
