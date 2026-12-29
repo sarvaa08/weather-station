@@ -232,30 +232,6 @@
         this.drawBarometerIcon(renderCtx);
       }
 
-      // Live reading pill when deployed in a slot
-      if (this.deployed) {
-        const trendSymbol = this.trend === "rising" ? "▲" : this.trend === "falling" ? "▼" : "•";
-        const readout = `${this.value}${this.unit ? " " + this.unit : ""} ${trendSymbol}`;
-        renderCtx.font = '700 9.5px "Cascadia Code", Consolas, monospace';
-        const pillW = Math.max(54, renderCtx.measureText(readout).width + 12);
-        const pillH = 16;
-        const pillX = Math.max(6, Math.min(LOGICAL_WIDTH - pillW - 6, this.x - pillW * 0.5));
-        const pillY = Math.min(LOGICAL_HEIGHT - pillH - 6, this.y + this.radius + 5);
-
-        renderCtx.fillStyle = "rgba(5, 16, 32, 0.9)";
-        renderCtx.strokeStyle = this.color;
-        renderCtx.lineWidth = 1.2;
-        renderCtx.beginPath();
-        renderCtx.roundRect(pillX, pillY, pillW, pillH, 999);
-        renderCtx.fill();
-        renderCtx.stroke();
-
-        renderCtx.fillStyle = "#f4fbff";
-        renderCtx.textAlign = "center";
-        renderCtx.textBaseline = "middle";
-        renderCtx.fillText(readout, pillX + pillW * 0.5, pillY + pillH * 0.5 + 0.5);
-      }
-
       renderCtx.restore();
     }
 
@@ -1915,26 +1891,31 @@
       }
       renderCtx.stroke();
 
-      // Clear high-contrast pill label identifying which sensor belongs here
-      renderCtx.font = '700 10.5px "Cascadia Code", Consolas, monospace';
-      const textWidth = renderCtx.measureText(slot.label).width;
-      const pillW = textWidth + 16;
-      const pillH = 19;
-      const pillX = Math.max(8, Math.min(LOGICAL_WIDTH - pillW - 8, slot.x - pillW * 0.5));
-      const pillY = Math.max(8, Math.min(LOGICAL_HEIGHT - pillH - 8, labelY - pillH * 0.5));
+      // Clear high-contrast pill label identifying which sensor belongs here.
+      // When occupied and its label sits above the ring, hide the static label so
+      // the live telemetry badge above the deployed sensor never overlaps it.
+      const hideForTelemetryBadge = isOccupied && labelY < slot.y;
+      if (!hideForTelemetryBadge) {
+        renderCtx.font = '700 10.5px "Cascadia Code", Consolas, monospace';
+        const textWidth = renderCtx.measureText(slot.label).width;
+        const pillW = textWidth + 16;
+        const pillH = 19;
+        const pillX = Math.max(8, Math.min(LOGICAL_WIDTH - pillW - 8, slot.x - pillW * 0.5));
+        const pillY = Math.max(8, Math.min(LOGICAL_HEIGHT - pillH - 8, labelY - pillH * 0.5));
 
-      renderCtx.fillStyle = "rgba(5, 16, 32, 0.88)";
-      renderCtx.strokeStyle = isOccupied ? "#34d399" : slot.color;
-      renderCtx.lineWidth = 1.4;
-      renderCtx.beginPath();
-      renderCtx.roundRect(pillX, pillY, pillW, pillH, 999);
-      renderCtx.fill();
-      renderCtx.stroke();
+        renderCtx.fillStyle = "rgba(5, 16, 32, 0.88)";
+        renderCtx.strokeStyle = isOccupied ? "#34d399" : slot.color;
+        renderCtx.lineWidth = 1.4;
+        renderCtx.beginPath();
+        renderCtx.roundRect(pillX, pillY, pillW, pillH, 999);
+        renderCtx.fill();
+        renderCtx.stroke();
 
-      renderCtx.fillStyle = isOccupied ? "#a7f3d0" : "#f4fbff";
-      renderCtx.textAlign = "center";
-      renderCtx.textBaseline = "middle";
-      renderCtx.fillText(slot.label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 0.5);
+        renderCtx.fillStyle = isOccupied ? "#a7f3d0" : "#f4fbff";
+        renderCtx.textAlign = "center";
+        renderCtx.textBaseline = "middle";
+        renderCtx.fillText(slot.label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 0.5);
+      }
 
       renderCtx.restore();
     }
@@ -2023,6 +2004,108 @@
     }
   }
 
+  function formatSensorReading(sensor) {
+    if (sensor.type === "WIND") {
+      return `${Math.round(sensor.value)} km/h`;
+    }
+    if (sensor.type === "TEMP") {
+      return `${Math.round(sensor.value)}°C`;
+    }
+    return `${Math.round(sensor.value)} hPa`;
+  }
+
+  /**
+   * Renders a compact, high-contrast rounded telemetry badge directly above
+   * every deployed sensor in its mounting slot, showing live reading, unit,
+   * and directional trend arrow without overlapping other slots or the HUD.
+   */
+  function drawTelemetryReadouts(renderCtx) {
+    const minSafeX = 24;
+    const maxSafeX = LOGICAL_WIDTH - 24;
+    const minSafeY = 94; // Clear below top canvas HUD titles/readouts
+    const maxSafeY = 424; // Clear above zone labels and y=450 dock strip
+
+    for (let i = 0; i < mountingSlots.length; i += 1) {
+      const slot = mountingSlots[i];
+      const sensor = slot.occupiedBy;
+      if (!sensor || !sensor.deployed) {
+        continue;
+      }
+
+      const valueText = formatSensorReading(sensor);
+      const arrow =
+        sensor.trend === "rising" ? "↑" : sensor.trend === "falling" ? "↓" : "→";
+      const arrowColor =
+        sensor.trend === "rising"
+          ? "#34d399"
+          : sensor.trend === "falling"
+          ? "#f87171"
+          : "#93c5fd";
+
+      renderCtx.save();
+      renderCtx.font = '700 11px "Cascadia Code", Consolas, monospace';
+      const valueW = renderCtx.measureText(valueText).width;
+      renderCtx.font = '700 12px "Segoe UI", system-ui, sans-serif';
+      const arrowW = renderCtx.measureText(arrow).width;
+
+      const gap = 6;
+      const padX = 10;
+      const badgeW = Math.ceil(padX * 2 + valueW + gap + arrowW);
+      const badgeH = 24;
+
+      const badgeX = Math.max(
+        minSafeX,
+        Math.min(maxSafeX - badgeW, Math.round(slot.x - badgeW * 0.5))
+      );
+      const idealBottomY = slot.y - slot.radius - 10;
+      const badgeY = Math.max(
+        minSafeY,
+        Math.min(maxSafeY - badgeH, Math.round(idealBottomY - badgeH))
+      );
+
+      // Subtle elevation shadow for crisp readability over bright sky or hills
+      renderCtx.save();
+      renderCtx.shadowColor = "rgba(2, 8, 20, 0.72)";
+      renderCtx.shadowBlur = 10;
+      renderCtx.shadowOffsetY = 2;
+
+      renderCtx.fillStyle = "rgba(4, 13, 28, 0.94)";
+      renderCtx.strokeStyle = sensor.color;
+      renderCtx.lineWidth = 1.6;
+      renderCtx.beginPath();
+      renderCtx.roundRect(badgeX, badgeY, badgeW, badgeH, 8);
+      renderCtx.fill();
+      renderCtx.stroke();
+      renderCtx.restore();
+
+      // Tiny downward pointer caret anchoring the badge to the slot beneath it
+      const caretX = Math.max(badgeX + 10, Math.min(badgeX + badgeW - 10, slot.x));
+      const caretBaseY = badgeY + badgeH;
+      renderCtx.fillStyle = sensor.color;
+      renderCtx.beginPath();
+      renderCtx.moveTo(caretX - 5, caretBaseY - 0.5);
+      renderCtx.lineTo(caretX + 5, caretBaseY - 0.5);
+      renderCtx.lineTo(caretX, caretBaseY + 5);
+      renderCtx.closePath();
+      renderCtx.fill();
+
+      // High-contrast reading + unit
+      renderCtx.textBaseline = "middle";
+      const textY = badgeY + badgeH * 0.5 + 0.5;
+      renderCtx.textAlign = "left";
+      renderCtx.font = '700 11px "Cascadia Code", Consolas, monospace';
+      renderCtx.fillStyle = "#f8fbff";
+      renderCtx.fillText(valueText, badgeX + padX, textY);
+
+      // Directional trend arrow
+      renderCtx.font = '700 12px "Segoe UI", system-ui, sans-serif';
+      renderCtx.fillStyle = arrowColor;
+      renderCtx.fillText(arrow, badgeX + padX + valueW + gap, textY);
+
+      renderCtx.restore();
+    }
+  }
+
   function render() {
     drawBackground(ctx);
     drawStars();
@@ -2030,6 +2113,7 @@
     drawMountingSlots(ctx);
     drawSensorDock(ctx);
     drawSensors(ctx);
+    drawTelemetryReadouts(ctx);
     drawHudOverlay();
   }
 
@@ -2385,6 +2469,7 @@
     drawBackground,
     drawMountingSlots,
     drawSensorDock,
+    drawTelemetryReadouts,
     getCanvasPos,
     checkSlotCollision,
     setState(nextState) {
