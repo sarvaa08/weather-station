@@ -56,6 +56,7 @@
   const LEVEL_2_COUNTDOWN_SECONDS = 60;
   const MOUNTING_SLOT_RADIUS = 38;
   const SENSOR_RADIUS = 28;
+  const DOCK_RECT = Object.freeze({ x: 24, y: 450, width: 912, height: 80 }); // y = 450 to y = 530
 
   // Color-coded sensor tool definitions matching the three station mounting slots
   const SENSOR_CONFIGS = Object.freeze({
@@ -65,8 +66,8 @@
       color: "#22d3ee",
       glow: "rgba(34, 211, 238, 0.34)",
       bgDark: "#072c3c",
-      homeX: 340,
-      homeY: 496,
+      homeX: 240,
+      homeY: 484,
       unit: "kt",
     }),
     TEMP: Object.freeze({
@@ -76,7 +77,7 @@
       glow: "rgba(251, 191, 36, 0.34)",
       bgDark: "#3a2808",
       homeX: 480,
-      homeY: 496,
+      homeY: 484,
       unit: "°C",
     }),
     PRESSURE: Object.freeze({
@@ -85,8 +86,8 @@
       color: "#a78bfa",
       glow: "rgba(167, 139, 250, 0.34)",
       bgDark: "#241942",
-      homeX: 620,
-      homeY: 496,
+      homeX: 720,
+      homeY: 484,
       unit: "hPa",
     }),
   });
@@ -122,16 +123,34 @@
       this.value = value;
       this.unit = unit;
       this.trend = trend; // "rising" | "falling" | "steady"
+      this.hovered = false;
+      this.hoverScale = 1;
     }
 
     reset() {
       this.x = this.homeX;
       this.y = this.homeY;
       this.deployed = false;
+      this.hovered = false;
+      this.hoverScale = 1;
+    }
+
+    containsPoint(px, py, padding = 0) {
+      const dx = px - this.x;
+      const dy = py - this.y;
+      const hitR = this.radius * this.hoverScale + padding;
+      return dx * dx + dy * dy <= hitR * hitR;
     }
 
     draw(renderCtx) {
       renderCtx.save();
+
+      // Subtle smooth scale-up around sensor center when hovered
+      if (this.hoverScale !== 1) {
+        renderCtx.translate(this.x, this.y);
+        renderCtx.scale(this.hoverScale, this.hoverScale);
+        renderCtx.translate(-this.x, -this.y);
+      }
 
       // Subtle contact shadow
       renderCtx.fillStyle = "rgba(3, 10, 22, 0.45)";
@@ -139,12 +158,24 @@
       renderCtx.ellipse(this.x, this.y + this.radius * 0.72, this.radius * 0.85, 6, 0, 0, Math.PI * 2);
       renderCtx.fill();
 
-      // Soft outer halo ring
-      renderCtx.strokeStyle = this.glow;
-      renderCtx.lineWidth = this.deployed ? 5 : 4;
-      renderCtx.beginPath();
-      renderCtx.arc(this.x, this.y, this.radius + 3, 0, Math.PI * 2);
-      renderCtx.stroke();
+      // Soft outer halo ring (plus soft white glow on pointer hover)
+      if (this.hovered) {
+        renderCtx.save();
+        renderCtx.shadowColor = "rgba(255, 255, 255, 0.9)";
+        renderCtx.shadowBlur = 18;
+        renderCtx.strokeStyle = "rgba(255, 255, 255, 0.82)";
+        renderCtx.lineWidth = 3;
+        renderCtx.beginPath();
+        renderCtx.arc(this.x, this.y, this.radius + 3.5, 0, Math.PI * 2);
+        renderCtx.stroke();
+        renderCtx.restore();
+      } else {
+        renderCtx.strokeStyle = this.glow;
+        renderCtx.lineWidth = this.deployed ? 5 : 4;
+        renderCtx.beginPath();
+        renderCtx.arc(this.x, this.y, this.radius + 3, 0, Math.PI * 2);
+        renderCtx.stroke();
+      }
 
       // Vibrant gradient badge body
       const bodyGrad = renderCtx.createRadialGradient(
@@ -474,6 +505,8 @@
     targetWeather: createTargetWeather(1),
     deployedSensor: null,
     mountingSlots,
+    hoveredSensor: null,
+    pointer: { x: -1, y: -1, inside: false },
 
     // Runtime & rendering metrics
     elapsed: 0,
@@ -545,6 +578,10 @@
     gameState.attemptsLeft = DEFAULT_ATTEMPTS;
     gameState.targetWeather = createTargetWeather(normalizedLevel);
     gameState.deployedSensor = null;
+    gameState.hoveredSensor = null;
+    if (canvas && canvas.style) {
+      canvas.style.cursor = "default";
+    }
 
     // Clear all mounting slots in place so external references stay valid
     for (let i = 0; i < mountingSlots.length; i += 1) {
@@ -671,12 +708,23 @@
     gameState.radarPhase = (gameState.radarPhase + dt * 0.65) % 1;
 
     // Advance drifting wind streaks
-    const { windStreaks } = gameState.entities;
+    const { windStreaks, sensors } = gameState.entities;
     for (let i = 0; i < windStreaks.length; i += 1) {
       const streak = windStreaks[i];
       streak.x += (streak.speed + gameState.windSpeed * 3.5) * dt;
       if (streak.x - streak.length > LOGICAL_WIDTH) {
         streak.x = -streak.length;
+      }
+    }
+
+    // Smoothly interpolate hover scale for each sensor
+    const scaleStep = Math.min(1, dt * 14);
+    for (let i = 0; i < sensors.length; i += 1) {
+      const sensor = sensors[i];
+      const targetScale = sensor.hovered ? 1.1 : 1.0;
+      sensor.hoverScale += (targetScale - sensor.hoverScale) * scaleStep;
+      if (Math.abs(targetScale - sensor.hoverScale) < 0.002) {
+        sensor.hoverScale = targetScale;
       }
     }
 
@@ -1218,7 +1266,7 @@
     renderCtx.stroke();
     renderCtx.restore();
 
-    drawZoneLabel(renderCtx, ZONES.windTower.label, cx, 456, "rgba(76, 201, 240, 0.65)");
+    drawZoneLabel(renderCtx, ZONES.windTower.label, cx, 434, "rgba(76, 201, 240, 0.65)");
   }
 
   function drawGroundStationZone(renderCtx) {
@@ -1394,7 +1442,7 @@
     renderCtx.fillStyle = "rgba(56, 189, 248, 0.72)";
     renderCtx.fillRect(358, 368, 12, 14);
 
-    drawZoneLabel(renderCtx, ZONES.groundStation.label, cx, 456, "rgba(52, 211, 153, 0.7)");
+    drawZoneLabel(renderCtx, ZONES.groundStation.label, cx, 434, "rgba(52, 211, 153, 0.7)");
   }
 
   function drawCoastalPressureDeckZone(renderCtx) {
@@ -1531,7 +1579,7 @@
     renderCtx.ellipse(buoyX, buoyY + 4, 15, 3, 0, 0, Math.PI * 2);
     renderCtx.stroke();
 
-    drawZoneLabel(renderCtx, ZONES.pressureDeck.label, centerX, 456, "rgba(251, 191, 36, 0.7)");
+    drawZoneLabel(renderCtx, ZONES.pressureDeck.label, centerX, 434, "rgba(251, 191, 36, 0.7)");
   }
 
   function drawStars() {
@@ -1620,23 +1668,20 @@
     ctx.fillText(`ATTEMPTS ${gameState.attemptsLeft} · T ${gameState.timer.toFixed(1)}S`, LOGICAL_WIDTH - 40, 68);
     ctx.fillText(`WIND ${gameState.windSpeed.toFixed(1)} KT · DPR ${viewport.dpr.toFixed(2)}x`, LOGICAL_WIDTH - 40, 86);
 
-    // Footer status inside canvas
+    // Compact status labels tucked cleanly in the outer dock corners (clear of the 3 sensors)
     ctx.textAlign = "left";
-    ctx.fillStyle = "rgba(142, 169, 204, 0.72)";
-    ctx.font = '500 11px "Cascadia Code", Consolas, monospace';
-    const sensorLabel = gameState.deployedSensor ? "DEPLOYED" : "NONE";
-    ctx.fillText(
-      `LOGICAL ${LOGICAL_WIDTH}×${LOGICAL_HEIGHT} · SENSOR: ${sensorLabel}`,
-      40,
-      LOGICAL_HEIGHT - 36
-    );
+    ctx.fillStyle = "rgba(170, 204, 236, 0.78)";
+    ctx.font = '600 10px "Cascadia Code", Consolas, monospace';
+    const sensorLabel = gameState.deployedSensor ? "DEPLOYED" : "DOCKED";
+    ctx.fillText(`LOGICAL ${LOGICAL_WIDTH}×${LOGICAL_HEIGHT}`, 42, 485);
+    ctx.fillStyle = "rgba(142, 169, 204, 0.68)";
+    ctx.fillText(`SENSOR: ${sensorLabel}`, 42, 501);
 
     ctx.textAlign = "right";
-    ctx.fillText(
-      `FRAME ${String(gameState.frameCount).padStart(6, "0")} · DT ${(gameState.dt * 1000).toFixed(1)}MS`,
-      LOGICAL_WIDTH - 40,
-      LOGICAL_HEIGHT - 36
-    );
+    ctx.fillStyle = "rgba(170, 204, 236, 0.78)";
+    ctx.fillText(`FRAME ${String(gameState.frameCount).padStart(6, "0")}`, LOGICAL_WIDTH - 42, 485);
+    ctx.fillStyle = "rgba(142, 169, 204, 0.68)";
+    ctx.fillText(`DT ${(gameState.dt * 1000).toFixed(1)}MS`, LOGICAL_WIDTH - 42, 501);
 
     ctx.restore();
   }
@@ -1726,39 +1771,84 @@
   }
 
   function drawSensorDock(renderCtx) {
-    const dockX = 286;
-    const dockY = 462;
-    const dockW = 388;
-    const dockH = 68;
+    const { x: dockX, y: dockY, width: dockW, height: dockH } = DOCK_RECT;
 
     renderCtx.save();
-    renderCtx.fillStyle = "rgba(5, 16, 32, 0.78)";
-    renderCtx.strokeStyle = "rgba(114, 169, 240, 0.32)";
-    renderCtx.lineWidth = 1.4;
+
+    // Translucent frosted bottom dock strip from y=450 to y=530
+    const dockGrad = renderCtx.createLinearGradient(0, dockY, 0, dockY + dockH);
+    dockGrad.addColorStop(0, "rgba(12, 30, 56, 0.72)");
+    dockGrad.addColorStop(1, "rgba(4, 13, 28, 0.86)");
+    renderCtx.fillStyle = dockGrad;
+    renderCtx.strokeStyle = "rgba(114, 186, 250, 0.34)";
+    renderCtx.lineWidth = 1.5;
     renderCtx.beginPath();
     renderCtx.roundRect(dockX, dockY, dockW, dockH, 16);
     renderCtx.fill();
     renderCtx.stroke();
 
-    // Subtle slot pad under each sensor's home coordinates
+    // Subtle top specular highlight edge
+    renderCtx.strokeStyle = "rgba(210, 240, 255, 0.16)";
+    renderCtx.lineWidth = 1;
+    renderCtx.beginPath();
+    renderCtx.moveTo(dockX + 20, dockY + 1.5);
+    renderCtx.lineTo(dockX + dockW - 20, dockY + 1.5);
+    renderCtx.stroke();
+
+    // Subtle bay dividers separating the three evenly spaced sensor positions
+    renderCtx.strokeStyle = "rgba(120, 178, 236, 0.16)";
+    renderCtx.lineWidth = 1;
+    renderCtx.beginPath();
+    renderCtx.moveTo(360, dockY + 14);
+    renderCtx.lineTo(360, dockY + dockH - 14);
+    renderCtx.moveTo(600, dockY + 14);
+    renderCtx.lineTo(600, dockY + dockH - 14);
+    renderCtx.stroke();
+
+    // Home cradles & labels for each sensor slot in the dock
     const { sensors } = gameState.entities;
     for (let i = 0; i < sensors.length; i += 1) {
       const sensor = sensors[i];
-      renderCtx.strokeStyle = "rgba(160, 200, 240, 0.18)";
-      renderCtx.lineWidth = 1.2;
+      const isHovered = sensor.hovered && !sensor.deployed;
+
+      renderCtx.strokeStyle = isHovered
+        ? "rgba(255, 255, 255, 0.45)"
+        : "rgba(160, 200, 240, 0.22)";
+      renderCtx.lineWidth = 1.3;
       renderCtx.setLineDash([4, 4]);
       renderCtx.beginPath();
       renderCtx.arc(sensor.homeX, sensor.homeY, sensor.radius - 1, 0, Math.PI * 2);
       renderCtx.stroke();
       renderCtx.setLineDash([]);
+
+      // Subtle caption centered under each sensor inside the dock strip
+      renderCtx.font = '600 9.5px "Cascadia Code", Consolas, monospace';
+      renderCtx.textAlign = "center";
+      renderCtx.textBaseline = "middle";
+      renderCtx.fillStyle = isHovered ? "#ffffff" : "rgba(205, 226, 248, 0.78)";
+      renderCtx.fillText(
+        `${sensor.name.toUpperCase()} (${sensor.type})`,
+        sensor.homeX,
+        dockY + dockH - 10
+      );
     }
+
     renderCtx.restore();
   }
 
   function drawSensors(renderCtx) {
     const { sensors } = gameState.entities;
+    // Draw hovered sensor last so its glow and subtle scale-up sit cleanly above siblings
+    let hovered = null;
     for (let i = 0; i < sensors.length; i += 1) {
+      if (sensors[i].hovered) {
+        hovered = sensors[i];
+        continue;
+      }
       sensors[i].draw(renderCtx);
+    }
+    if (hovered) {
+      hovered.draw(renderCtx);
     }
   }
 
@@ -1797,6 +1887,58 @@
     window.requestAnimationFrame(loop);
   }
 
+  function getLogicalPointerPosition(event) {
+    const rect = canvas.getBoundingClientRect();
+    const width = rect.width || 1;
+    const height = rect.height || 1;
+    return {
+      x: ((event.clientX - rect.left) / width) * LOGICAL_WIDTH,
+      y: ((event.clientY - rect.top) / height) * LOGICAL_HEIGHT,
+    };
+  }
+
+  function updateHoveredSensor(px, py) {
+    const { sensors } = gameState.entities;
+    let found = null;
+    for (let i = sensors.length - 1; i >= 0; i -= 1) {
+      if (sensors[i].containsPoint(px, py, 3)) {
+        found = sensors[i];
+        break;
+      }
+    }
+
+    for (let i = 0; i < sensors.length; i += 1) {
+      sensors[i].hovered = sensors[i] === found;
+    }
+
+    gameState.hoveredSensor = found;
+    if (canvas && canvas.style) {
+      canvas.style.cursor = found ? "pointer" : "default";
+    }
+  }
+
+  function handlePointerMove(event) {
+    const pos = getLogicalPointerPosition(event);
+    gameState.pointer.x = pos.x;
+    gameState.pointer.y = pos.y;
+    gameState.pointer.inside = true;
+    updateHoveredSensor(pos.x, pos.y);
+  }
+
+  function handlePointerLeave() {
+    gameState.pointer.inside = false;
+    gameState.pointer.x = -1;
+    gameState.pointer.y = -1;
+    const { sensors } = gameState.entities;
+    for (let i = 0; i < sensors.length; i += 1) {
+      sensors[i].hovered = false;
+    }
+    gameState.hoveredSensor = null;
+    if (canvas && canvas.style) {
+      canvas.style.cursor = "default";
+    }
+  }
+
   function bindEvents() {
     if (listenersBound) {
       return;
@@ -1809,6 +1951,9 @@
       resizeObserver = new ResizeObserver(resizeCanvas);
       resizeObserver.observe(canvasStage);
     }
+
+    canvas.addEventListener("pointermove", handlePointerMove);
+    canvas.addEventListener("pointerleave", handlePointerLeave);
 
     if (startBtn) {
       startBtn.addEventListener("click", () => {
@@ -1853,6 +1998,7 @@
   window.WeatherStation = Object.freeze({
     GameStates,
     ZONES,
+    DOCK_RECT,
     SENSOR_CONFIGS,
     Sensor,
     mountingSlots,
@@ -1860,6 +2006,7 @@
     resetLevel,
     drawBackground,
     drawMountingSlots,
+    drawSensorDock,
     setState(nextState) {
       if (Object.values(GameStates).includes(nextState)) {
         gameState.status = nextState;
