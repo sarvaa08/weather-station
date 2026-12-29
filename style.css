@@ -11,6 +11,8 @@
   --accent-cyan: #4cc9f0;
   --accent-blue: #3b82f6;
   --status-ok: #34d399;
+  --status-warn: #fbbf24;
+  --status-danger: #f87171;
   --shadow-panel: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(76, 201, 240, 0.08);
   --font-sans: "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
   --font-mono: "Cascadia Code", "Consolas", "SFMono-Regular", ui-monospace, monospace;
@@ -126,14 +128,110 @@ body {
   color: var(--text-muted);
 }
 
+/* Sleek HUD bar directly above the Canvas */
+.hud-bar {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: linear-gradient(180deg, rgba(16, 36, 66, 0.9) 0%, rgba(10, 24, 46, 0.92) 100%);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.hud-metrics {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.hud-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.hud-label {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.hud-value {
+  font-family: var(--font-mono);
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  min-width: 1.5ch;
+}
+
+.hud-value.is-training {
+  color: var(--accent-cyan);
+  font-weight: 500;
+}
+
+.hud-value.is-urgent {
+  color: var(--status-danger);
+}
+
+.hud-divider {
+  width: 1px;
+  height: 16px;
+  background: rgba(114, 169, 240, 0.22);
+}
+
+.hud-btn {
+  appearance: none;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  padding: 6px 14px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 80ms ease;
+}
+
+.hud-btn:active {
+  transform: translateY(1px);
+}
+
+.hud-btn:focus-visible,
+.overlay-btn:focus-visible {
+  outline: 2px solid var(--accent-cyan);
+  outline-offset: 2px;
+}
+
+.hud-btn-secondary {
+  color: var(--text-primary);
+  background: rgba(59, 130, 246, 0.16);
+  border: 1px solid rgba(86, 182, 255, 0.38);
+}
+
+.hud-btn-secondary:hover {
+  background: rgba(76, 201, 240, 0.24);
+  border-color: rgba(76, 201, 240, 0.7);
+}
+
 .canvas-stage {
   position: relative;
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
   aspect-ratio: 16 / 9;
-  /* Ensure the 16:9 canvas fits vertically alongside header and footer on short screens */
-  max-height: calc(100dvh - 150px);
+  /* Ensure the 16:9 canvas fits vertically alongside header, HUD bar, and footer */
+  max-height: calc(100dvh - 208px);
   border-radius: 10px;
   overflow: hidden;
   border: 1px solid var(--border-strong);
@@ -148,6 +246,166 @@ body {
   touch-action: none;
 }
 
+/* State Overlays (MENU / WIN / LOSE) — always pointer-events: none when hidden */
+.stage-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(16px, 3vw, 28px);
+  background: radial-gradient(circle at 50% 42%, rgba(9, 25, 48, 0.72), rgba(4, 10, 22, 0.86));
+  backdrop-filter: blur(5px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 180ms ease, visibility 180ms ease;
+  z-index: 10;
+}
+
+.stage-overlay.is-visible {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.overlay-card {
+  width: 100%;
+  max-width: 440px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  padding: clamp(20px, 3.2vw, 30px);
+  background: linear-gradient(180deg, rgba(13, 30, 56, 0.96) 0%, rgba(7, 18, 36, 0.97) 100%);
+  border: 1px solid rgba(76, 201, 240, 0.35);
+  border-radius: 14px;
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.overlay-card-win {
+  border-color: rgba(52, 211, 153, 0.45);
+}
+
+.overlay-card-lose {
+  border-color: rgba(248, 113, 113, 0.45);
+}
+
+.overlay-eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent-cyan);
+  background: rgba(76, 201, 240, 0.1);
+  border: 1px solid rgba(76, 201, 240, 0.25);
+  border-radius: 999px;
+  padding: 3px 10px;
+}
+
+.eyebrow-win {
+  color: var(--status-ok);
+  background: rgba(52, 211, 153, 0.1);
+  border-color: rgba(52, 211, 153, 0.3);
+}
+
+.eyebrow-lose {
+  color: var(--status-danger);
+  background: rgba(248, 113, 113, 0.1);
+  border-color: rgba(248, 113, 113, 0.3);
+}
+
+.overlay-title {
+  font-size: clamp(1.35rem, 2.8vw, 1.75rem);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+}
+
+.overlay-text {
+  font-size: 0.88rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  max-width: 36ch;
+}
+
+.overlay-stat-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: rgba(4, 12, 26, 0.65);
+  border: 1px solid rgba(114, 169, 240, 0.2);
+}
+
+.overlay-stat-label {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.overlay-stat-value {
+  font-family: var(--font-mono);
+  font-size: 1rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.overlay-actions {
+  margin-top: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.overlay-btn {
+  appearance: none;
+  font-family: var(--font-sans);
+  font-size: 0.88rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  padding: 10px 24px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform 80ms ease, filter 140ms ease, box-shadow 140ms ease;
+}
+
+.overlay-btn:active {
+  transform: translateY(1px);
+}
+
+.overlay-btn-primary {
+  color: #04111f;
+  background: linear-gradient(180deg, #64d8f8 0%, #3ab0e5 100%);
+  border-color: rgba(160, 232, 255, 0.6);
+  box-shadow: 0 6px 20px rgba(76, 201, 240, 0.28);
+}
+
+.overlay-btn-primary:hover {
+  filter: brightness(1.08);
+  box-shadow: 0 8px 26px rgba(76, 201, 240, 0.4);
+}
+
+.overlay-btn-danger {
+  color: #1f0606;
+  background: linear-gradient(180deg, #fca5a5 0%, #f87171 100%);
+  border-color: rgba(254, 202, 202, 0.6);
+  box-shadow: 0 6px 20px rgba(248, 113, 113, 0.26);
+}
+
+.overlay-btn-danger:hover {
+  filter: brightness(1.06);
+  box-shadow: 0 8px 24px rgba(248, 113, 113, 0.38);
+}
+
 .station-footer {
   padding: 0 2px;
   border-top: 1px solid rgba(114, 169, 240, 0.1);
@@ -159,6 +417,42 @@ body {
     gap: 8px;
     padding: 10px;
     border-radius: 12px;
+  }
+
+  .hud-bar {
+    padding: 7px 10px;
+    gap: 8px;
+  }
+
+  .hud-metrics {
+    gap: 10px;
+  }
+
+  .hud-item {
+    gap: 5px;
+  }
+
+  .hud-value {
+    font-size: 0.82rem;
+  }
+
+  .hud-btn {
+    padding: 5px 10px;
+    font-size: 0.68rem;
+  }
+
+  .overlay-card {
+    gap: 9px;
+    padding: 16px;
+  }
+
+  .overlay-text {
+    font-size: 0.8rem;
+  }
+
+  .overlay-btn {
+    padding: 8px 18px;
+    font-size: 0.82rem;
   }
 
   .station-badge {

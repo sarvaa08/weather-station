@@ -18,6 +18,28 @@
         <div class="station-meta" id="telemetrySummary">960 × 540 · 60 FPS</div>
       </header>
 
+      <div class="hud-bar" role="region" aria-label="Simulation HUD">
+        <div class="hud-metrics">
+          <div class="hud-item">
+            <span class="hud-label">Level</span>
+            <span class="hud-value" id="hudLevel">1</span>
+          </div>
+          <div class="hud-divider" aria-hidden="true"></div>
+          <div class="hud-item">
+            <span class="hud-label">Score</span>
+            <span class="hud-value" id="hudScore">0</span>
+          </div>
+          <div class="hud-divider" aria-hidden="true"></div>
+          <div class="hud-item">
+            <span class="hud-label">Timer</span>
+            <span class="hud-value" id="hudTimer">Training</span>
+          </div>
+        </div>
+        <button type="button" class="hud-btn hud-btn-secondary" id="restartBtn">
+          Restart
+        </button>
+      </div>
+
       <div class="canvas-stage" id="canvasStage">
         <canvas
           id="gameCanvas"
@@ -27,6 +49,87 @@
         >
           Your browser does not support the HTML5 Canvas element.
         </canvas>
+
+        <!-- MENU Overlay -->
+        <div
+          class="stage-overlay is-visible"
+          id="menuOverlay"
+          data-state="MENU"
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="menuTitle"
+          aria-hidden="false"
+        >
+          <div class="overlay-card">
+            <span class="overlay-eyebrow">Simulation G0281 Core</span>
+            <h2 class="overlay-title" id="menuTitle">Weather Station</h2>
+            <p class="overlay-text">
+              Deploy and calibrate atmospheric sensors to match the target weather profile.
+              Begin with open-ended Training in Level 1, then beat the countdown in Level 2.
+            </p>
+            <div class="overlay-actions">
+              <button type="button" class="overlay-btn overlay-btn-primary" id="startBtn">
+                Start Simulation
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- WIN Overlay -->
+        <div
+          class="stage-overlay"
+          id="winOverlay"
+          data-state="WIN"
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="winTitle"
+          aria-hidden="true"
+        >
+          <div class="overlay-card overlay-card-win">
+            <span class="overlay-eyebrow eyebrow-win">Calibration Complete</span>
+            <h2 class="overlay-title" id="winTitle">Mission Clear</h2>
+            <p class="overlay-text" id="winSummary">
+              All weather station readings matched the target atmospheric conditions.
+            </p>
+            <div class="overlay-stat-row">
+              <span class="overlay-stat-label">Final Score</span>
+              <span class="overlay-stat-value" id="winScore">0</span>
+            </div>
+            <div class="overlay-actions">
+              <button type="button" class="overlay-btn overlay-btn-primary" id="winReplayBtn">
+                Replay
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- LOSE Overlay -->
+        <div
+          class="stage-overlay"
+          id="loseOverlay"
+          data-state="LOSE"
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="loseTitle"
+          aria-hidden="true"
+        >
+          <div class="overlay-card overlay-card-lose">
+            <span class="overlay-eyebrow eyebrow-lose">Telemetry Lost</span>
+            <h2 class="overlay-title" id="loseTitle">Simulation Failed</h2>
+            <p class="overlay-text" id="loseSummary">
+              The forecast window closed before calibration succeeded. Re-engage and try again.
+            </p>
+            <div class="overlay-stat-row">
+              <span class="overlay-stat-label">Score</span>
+              <span class="overlay-stat-value" id="loseScore">0</span>
+            </div>
+            <div class="overlay-actions">
+              <button type="button" class="overlay-btn overlay-btn-danger" id="loseRestartBtn">
+                Restart
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
 
       <footer class="station-footer">

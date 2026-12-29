@@ -10,6 +10,22 @@
   const telemetrySummaryEl = document.getElementById("telemetrySummary");
   const resolutionReadoutEl = document.getElementById("resolutionReadout");
 
+  // HUD bar elements
+  const hudLevelEl = document.getElementById("hudLevel");
+  const hudScoreEl = document.getElementById("hudScore");
+  const hudTimerEl = document.getElementById("hudTimer");
+  const restartBtn = document.getElementById("restartBtn");
+
+  // State overlay containers & action buttons
+  const menuOverlayEl = document.getElementById("menuOverlay");
+  const winOverlayEl = document.getElementById("winOverlay");
+  const loseOverlayEl = document.getElementById("loseOverlay");
+  const winScoreEl = document.getElementById("winScore");
+  const loseScoreEl = document.getElementById("loseScore");
+  const startBtn = document.getElementById("startBtn");
+  const winReplayBtn = document.getElementById("winReplayBtn");
+  const loseRestartBtn = document.getElementById("loseRestartBtn");
+
   if (!canvas || !canvasStage) {
     throw new Error("Required canvas elements were not found in the DOM.");
   }
@@ -37,12 +53,14 @@
   });
 
   const DEFAULT_ATTEMPTS = 3;
+  const LEVEL_2_COUNTDOWN_SECONDS = 60;
 
   // Baseline level definitions used by resetLevel() to populate targetWeather cleanly
   const LEVEL_CONFIGS = Object.freeze({
     1: {
       level: 1,
       state: GameStates.LEVEL_1,
+      timeLimit: null, // Training mode (untimed)
       targetWeather: Object.freeze({
         condition: "CLEAR",
         label: "Coastal Breeze",
@@ -55,6 +73,7 @@
     2: {
       level: 2,
       state: GameStates.LEVEL_2,
+      timeLimit: LEVEL_2_COUNTDOWN_SECONDS,
       targetWeather: Object.freeze({
         condition: "SQUALL",
         label: "Approaching Squall",
@@ -157,7 +176,7 @@
     if (normalizedLevel === 1) {
       gameState.score = 0;
     }
-    gameState.timer = 0;
+    gameState.timer = config.timeLimit !== null ? config.timeLimit : 0;
     gameState.attemptsLeft = DEFAULT_ATTEMPTS;
     gameState.targetWeather = createTargetWeather(normalizedLevel);
     gameState.deployedSensor = null;
@@ -200,6 +219,27 @@
     updateDomReadout();
   }
 
+  function setOverlayVisibility(overlayEl, visible) {
+    if (!overlayEl) {
+      return;
+    }
+    overlayEl.classList.toggle("is-visible", visible);
+    overlayEl.setAttribute("aria-hidden", visible ? "false" : "true");
+  }
+
+  function syncOverlays() {
+    setOverlayVisibility(menuOverlayEl, gameState.status === GameStates.MENU);
+    setOverlayVisibility(winOverlayEl, gameState.status === GameStates.WIN);
+    setOverlayVisibility(loseOverlayEl, gameState.status === GameStates.LOSE);
+
+    if (winScoreEl) {
+      winScoreEl.textContent = String(gameState.score);
+    }
+    if (loseScoreEl) {
+      loseScoreEl.textContent = String(gameState.score);
+    }
+  }
+
   function updateDomReadout() {
     if (resolutionReadoutEl) {
       resolutionReadoutEl.textContent =
@@ -209,6 +249,30 @@
       telemetrySummaryEl.textContent =
         `${gameState.status} · LVL ${gameState.currentLevel} · ${Math.round(gameState.fpsSmooth)} FPS`;
     }
+    if (hudLevelEl) {
+      hudLevelEl.textContent = String(gameState.currentLevel);
+    }
+    if (hudScoreEl) {
+      hudScoreEl.textContent = String(gameState.score);
+    }
+    if (hudTimerEl) {
+      const isTraining = gameState.currentLevel === 1;
+      if (isTraining) {
+        hudTimerEl.textContent = "Training";
+        hudTimerEl.classList.add("is-training");
+        hudTimerEl.classList.remove("is-urgent");
+      } else {
+        const secondsLeft = Math.max(0, Math.ceil(gameState.timer));
+        hudTimerEl.textContent = `${secondsLeft}s`;
+        hudTimerEl.classList.remove("is-training");
+        hudTimerEl.classList.toggle(
+          "is-urgent",
+          gameState.status === GameStates.LEVEL_2 && gameState.timer <= 10
+        );
+      }
+    }
+
+    syncOverlays();
   }
 
   function update(dt) {
@@ -217,8 +281,15 @@
     gameState.frameCount += 1;
 
     // Advance level timer only during active play states
-    if (gameState.status === GameStates.LEVEL_1 || gameState.status === GameStates.LEVEL_2) {
+    if (gameState.status === GameStates.LEVEL_1) {
+      // Training mode tracks elapsed session time without failing
       gameState.timer += dt;
+    } else if (gameState.status === GameStates.LEVEL_2) {
+      gameState.timer = Math.max(0, gameState.timer - dt);
+      if (gameState.timer <= 0) {
+        gameState.status = GameStates.LOSE;
+        updateDomReadout();
+      }
     }
 
     // Smooth ambient breeze oscillation around current target weather wind speed
@@ -593,6 +664,32 @@
       resizeObserver = new ResizeObserver(resizeCanvas);
       resizeObserver.observe(canvasStage);
     }
+
+    if (startBtn) {
+      startBtn.addEventListener("click", () => {
+        resetLevel(1);
+      });
+    }
+
+    if (restartBtn) {
+      restartBtn.addEventListener("click", () => {
+        const targetLevel =
+          gameState.status === GameStates.MENU ? 1 : gameState.currentLevel;
+        resetLevel(targetLevel);
+      });
+    }
+
+    if (winReplayBtn) {
+      winReplayBtn.addEventListener("click", () => {
+        resetLevel(1);
+      });
+    }
+
+    if (loseRestartBtn) {
+      loseRestartBtn.addEventListener("click", () => {
+        resetLevel(gameState.currentLevel);
+      });
+    }
   }
 
   function init() {
@@ -612,6 +709,12 @@
     GameStates,
     gameState,
     resetLevel,
+    setState(nextState) {
+      if (Object.values(GameStates).includes(nextState)) {
+        gameState.status = nextState;
+        updateDomReadout();
+      }
+    },
   });
 
   init();
