@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Weather Station (Simulation G0281 Core)</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app-shell">
+    <section class="station-container" aria-label="Weather Station Simulation G0281 Core">
+      <header class="station-header">
+        <div class="station-title-group">
+          <span class="status-dot" aria-hidden="true"></span>
+          <h1 class="station-title">Weather Station</h1>
+          <span class="station-badge">Simulation G0281 Core</span>
+        </div>
+        <div class="station-meta" id="telemetrySummary">960 × 540 · 60 FPS</div>
+      </header>
+
+      <div class="canvas-stage" id="canvasStage">
+        <canvas
+          id="gameCanvas"
+          width="960"
+          height="540"
+          aria-label="Weather Station 2D Simulation Canvas"
+        >
+          Your browser does not support the HTML5 Canvas element.
+        </canvas>
+      </div>
+
+      <footer class="station-footer">
+        <span class="footer-label">Core loop initialized (clamped dt ≤ 0.05s)</span>
+        <span class="footer-hint" id="resolutionReadout">Scale: 1.00× DPR</span>
+      </footer>
+    </section>
+  </main>
+
+  <script src="game.js" defer></script>
+</body>
+</html>
