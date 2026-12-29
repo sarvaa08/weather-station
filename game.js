@@ -120,6 +120,8 @@
       this.y = homeY;
       this.radius = radius;
       this.deployed = false;
+      this.returning = false;
+      this.slotId = null;
       this.value = value;
       this.unit = unit;
       this.trend = trend; // "rising" | "falling" | "steady"
@@ -131,6 +133,8 @@
       this.x = this.homeX;
       this.y = this.homeY;
       this.deployed = false;
+      this.returning = false;
+      this.slotId = null;
       this.hovered = false;
       this.hoverScale = 1;
     }
@@ -725,14 +729,25 @@
       }
     }
 
-    // Smoothly interpolate hover scale for each sensor
+    // Smoothly interpolate hover scale and dock return animation for each sensor
     const scaleStep = Math.min(1, dt * 14);
+    const returnStep = 1 - Math.exp(-14 * dt);
     for (let i = 0; i < sensors.length; i += 1) {
       const sensor = sensors[i];
       const targetScale = sensor.hovered ? 1.1 : 1.0;
       sensor.hoverScale += (targetScale - sensor.hoverScale) * scaleStep;
       if (Math.abs(targetScale - sensor.hoverScale) < 0.002) {
         sensor.hoverScale = targetScale;
+      }
+
+      if (sensor.returning && !sensor.deployed && sensor !== gameState.draggedSensor) {
+        sensor.x += (sensor.homeX - sensor.x) * returnStep;
+        sensor.y += (sensor.homeY - sensor.y) * returnStep;
+        if (Math.hypot(sensor.homeX - sensor.x, sensor.homeY - sensor.y) < 0.75) {
+          sensor.x = sensor.homeX;
+          sensor.y = sensor.homeY;
+          sensor.returning = false;
+        }
       }
     }
 
@@ -1700,6 +1715,11 @@
     for (let i = 0; i < mountingSlots.length; i += 1) {
       const slot = mountingSlots[i];
       const isOccupied = Boolean(slot.occupiedBy);
+      const isSnapCandidate =
+        !isOccupied &&
+        gameState.draggedSensor &&
+        gameState.draggedSensor.type === slot.id &&
+        checkSlotCollision(gameState.draggedSensor, slot).collides;
       const labelY = typeof slot.labelY === "number" ? slot.labelY : slot.y - slot.radius - 16;
 
       renderCtx.save();
@@ -1713,19 +1733,32 @@
         slot.y,
         slot.radius
       );
-      fillGrad.addColorStop(0, isOccupied ? "rgba(52, 211, 153, 0.22)" : "rgba(6, 20, 38, 0.22)");
+      fillGrad.addColorStop(
+        0,
+        isOccupied
+          ? "rgba(52, 211, 153, 0.22)"
+          : isSnapCandidate
+          ? "rgba(255, 255, 255, 0.24)"
+          : "rgba(6, 20, 38, 0.22)"
+      );
       fillGrad.addColorStop(1, isOccupied ? "rgba(52, 211, 153, 0.08)" : slot.glow);
       renderCtx.fillStyle = fillGrad;
       renderCtx.beginPath();
       renderCtx.arc(slot.x, slot.y, slot.radius, 0, Math.PI * 2);
       renderCtx.fill();
 
-      // Vibrant outer color glow ring
-      renderCtx.strokeStyle = isOccupied ? "#34d399" : slot.color;
-      renderCtx.lineWidth = isOccupied ? 2.6 : 2.2;
-      renderCtx.globalAlpha = isOccupied ? 0.92 : 0.45 + pulse * 0.35;
+      // Vibrant outer color glow ring (brightens when matching sensor is inside snap radius)
+      renderCtx.strokeStyle = isOccupied ? "#34d399" : isSnapCandidate ? "#ffffff" : slot.color;
+      renderCtx.lineWidth = isOccupied ? 2.6 : isSnapCandidate ? 3.2 : 2.2;
+      renderCtx.globalAlpha = isOccupied ? 0.92 : isSnapCandidate ? 0.96 : 0.45 + pulse * 0.35;
       renderCtx.beginPath();
-      renderCtx.arc(slot.x, slot.y, slot.radius + 4 + (isOccupied ? 0 : pulse * 2), 0, Math.PI * 2);
+      renderCtx.arc(
+        slot.x,
+        slot.y,
+        slot.radius + 4 + (isOccupied ? 0 : isSnapCandidate ? 3 : pulse * 2),
+        0,
+        Math.PI * 2
+      );
       renderCtx.stroke();
       renderCtx.globalAlpha = 1;
 
@@ -1952,6 +1985,33 @@
     }
   }
 
+  function checkSlotCollision(sensor, slot) {
+    const dx = sensor.x - slot.x;
+    const dy = sensor.y - slot.y;
+    const distance = Math.hypot(dx, dy);
+    return {
+      distance,
+      collides: distance < sensor.radius + slot.radius,
+    };
+  }
+
+  function findMatchingSlot(sensor) {
+    let bestSlot = null;
+    let bestDistance = Infinity;
+    for (let i = 0; i < mountingSlots.length; i += 1) {
+      const slot = mountingSlots[i];
+      if (slot.occupiedBy || slot.id !== sensor.type) {
+        continue;
+      }
+      const { distance, collides } = checkSlotCollision(sensor, slot);
+      if (collides && distance < bestDistance) {
+        bestDistance = distance;
+        bestSlot = slot;
+      }
+    }
+    return bestSlot;
+  }
+
   function handlePointerDown(event) {
     if (!isPlayState()) {
       return;
@@ -1986,6 +2046,7 @@
       event.preventDefault();
     }
 
+    picked.returning = false;
     gameState.draggedSensor = picked;
     gameState.activePointerId = event.pointerId;
     gameState.dragOffsetX = picked.x - pos.x;
@@ -2053,8 +2114,11 @@
     gameState.pointer.x = pos.x;
     gameState.pointer.y = pos.y;
 
+    const droppedSensor = gameState.draggedSensor;
+    const isCancelled = event.type === "pointercancel";
+
     clampSensorToCanvas(
-      gameState.draggedSensor,
+      droppedSensor,
       pos.x + gameState.dragOffsetX,
       pos.y + gameState.dragOffsetY
     );
@@ -2079,6 +2143,25 @@
     gameState.activePointerId = null;
     gameState.dragOffsetX = 0;
     gameState.dragOffsetY = 0;
+
+    // Circular collision check against mountingSlots on release
+    const matchedSlot = isCancelled ? null : findMatchingSlot(droppedSensor);
+    if (matchedSlot) {
+      // Snap cleanly into slot center and mark both sensor and slot as occupied
+      droppedSensor.x = matchedSlot.x;
+      droppedSensor.y = matchedSlot.y;
+      droppedSensor.deployed = true;
+      droppedSensor.returning = false;
+      droppedSensor.slotId = matchedSlot.id;
+      matchedSlot.occupiedBy = droppedSensor;
+      gameState.deployedSensor = droppedSensor;
+      updateDomReadout();
+    } else {
+      // Smoothly return sensor to its home dock coordinates
+      droppedSensor.deployed = false;
+      droppedSensor.slotId = null;
+      droppedSensor.returning = true;
+    }
 
     updateHoveredSensor(pos.x, pos.y);
   }
@@ -2172,6 +2255,7 @@
     drawMountingSlots,
     drawSensorDock,
     getCanvasPos,
+    checkSlotCollision,
     setState(nextState) {
       if (Object.values(GameStates).includes(nextState)) {
         gameState.status = nextState;
