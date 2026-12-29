@@ -558,6 +558,57 @@ body {
   box-shadow: 0 8px 24px rgba(248, 113, 113, 0.38);
 }
 
+/* Non-blocking floating feedback toast inside canvas stage */
+.forecast-feedback {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translate(-50%, -8px);
+  max-width: min(86%, 560px);
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-align: center;
+  line-height: 1.35;
+  color: var(--text-primary);
+  background: rgba(5, 16, 34, 0.92);
+  border: 1px solid rgba(76, 201, 240, 0.45);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 160ms ease, transform 160ms ease, visibility 160ms ease;
+  z-index: 8;
+}
+
+.forecast-feedback.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translate(-50%, 0);
+}
+
+.forecast-feedback.is-correct {
+  color: #ecfdf5;
+  background: rgba(6, 46, 38, 0.94);
+  border-color: rgba(52, 211, 153, 0.75);
+}
+
+.forecast-feedback.is-hint {
+  color: #fef3c7;
+  background: rgba(48, 28, 8, 0.94);
+  border-color: rgba(251, 191, 36, 0.75);
+}
+
+.forecast-feedback.is-info {
+  color: #e0f2fe;
+  background: rgba(8, 30, 56, 0.94);
+  border-color: rgba(76, 201, 240, 0.65);
+}
+
 /* Compact Forecast Prediction Panel below the Canvas */
 .prediction-bar {
   width: 100%;

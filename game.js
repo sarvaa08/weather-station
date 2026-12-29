@@ -22,6 +22,9 @@
   const loseOverlayEl = document.getElementById("loseOverlay");
   const winScoreEl = document.getElementById("winScore");
   const loseScoreEl = document.getElementById("loseScore");
+  const winSummaryEl = document.getElementById("winSummary");
+  const loseSummaryEl = document.getElementById("loseSummary");
+  const forecastFeedbackEl = document.getElementById("forecastFeedback");
   const startBtn = document.getElementById("startBtn");
   const winReplayBtn = document.getElementById("winReplayBtn");
   const loseRestartBtn = document.getElementById("loseRestartBtn");
@@ -63,6 +66,14 @@
 
   const DEFAULT_ATTEMPTS = 3;
   const LEVEL_2_COUNTDOWN_SECONDS = 60;
+  const CORRECT_FORECAST_POINTS = 100;
+  const LEVEL_2_TIME_BONUS_PER_SECOND = 2;
+  const WEATHER_HINTS = Object.freeze({
+    SUNNY: "Warm air, light wind, and high pressure signal sunny skies.",
+    WINDY: "High wind with mild air and steady pressure signals windy weather.",
+    RAINY: "Cool air, moderate wind, and falling pressure signal rainy weather.",
+    STORMY: "Low pressure and high wind signals a storm.",
+  });
   const MOUNTING_SLOT_RADIUS = 38;
   const SENSOR_RADIUS = 28;
   const DOCK_RECT = Object.freeze({ x: 24, y: 450, width: 912, height: 80 }); // y = 450 to y = 530
@@ -607,6 +618,54 @@
 
   let listenersBound = false;
   let resizeObserver = null;
+  let feedbackTimeoutId = null;
+  let advanceLevelTimeoutId = null;
+  let roundResolved = false;
+
+  function clearScheduledTimers() {
+    if (feedbackTimeoutId !== null) {
+      clearTimeout(feedbackTimeoutId);
+      feedbackTimeoutId = null;
+    }
+    if (advanceLevelTimeoutId !== null) {
+      clearTimeout(advanceLevelTimeoutId);
+      advanceLevelTimeoutId = null;
+    }
+  }
+
+  function showForecastFeedback(message, tone = "info", durationMs = 4000) {
+    if (feedbackTimeoutId !== null) {
+      clearTimeout(feedbackTimeoutId);
+      feedbackTimeoutId = null;
+    }
+    if (!forecastFeedbackEl) {
+      return;
+    }
+    forecastFeedbackEl.textContent = message;
+    forecastFeedbackEl.classList.remove("is-correct", "is-hint", "is-info");
+    if (tone) {
+      forecastFeedbackEl.classList.add(`is-${tone}`);
+    }
+    forecastFeedbackEl.classList.add("is-visible");
+
+    if (durationMs > 0) {
+      feedbackTimeoutId = setTimeout(() => {
+        forecastFeedbackEl.classList.remove("is-visible");
+        feedbackTimeoutId = null;
+      }, durationMs);
+    }
+  }
+
+  function hideForecastFeedback() {
+    if (feedbackTimeoutId !== null) {
+      clearTimeout(feedbackTimeoutId);
+      feedbackTimeoutId = null;
+    }
+    if (forecastFeedbackEl) {
+      forecastFeedbackEl.textContent = "";
+      forecastFeedbackEl.classList.remove("is-visible", "is-correct", "is-hint", "is-info");
+    }
+  }
 
   function createStars(count) {
     const stars = [];
@@ -644,6 +703,10 @@
    * Resets all level-scoped state and entities cleanly without duplicating event listeners.
    */
   function resetLevel(levelNumber = 1, patternKey = null) {
+    clearScheduledTimers();
+    hideForecastFeedback();
+    roundResolved = false;
+
     const normalizedLevel = LEVEL_CONFIGS[levelNumber] ? levelNumber : 1;
     const config = LEVEL_CONFIGS[normalizedLevel];
 
@@ -662,6 +725,14 @@
     gameState.activePointerId = null;
     gameState.dragOffsetX = 0;
     gameState.dragOffsetY = 0;
+    if (winSummaryEl) {
+      winSummaryEl.textContent =
+        "All weather station readings matched the target atmospheric conditions.";
+    }
+    if (loseSummaryEl) {
+      loseSummaryEl.textContent =
+        "The forecast window closed before calibration succeeded. Re-engage and try again.";
+    }
     if (canvas && canvas.style) {
       canvas.style.cursor = "default";
     }
@@ -766,7 +837,7 @@
     }
 
     if (submitForecastBtn) {
-      const canSubmit = allDeployed && isPlayState();
+      const canSubmit = allDeployed && isPlayState() && !roundResolved;
       submitForecastBtn.disabled = !canSubmit;
       submitForecastBtn.title = allDeployed
         ? "Submit your forecast prediction"
@@ -822,6 +893,12 @@
     } else if (gameState.status === GameStates.LEVEL_2) {
       gameState.timer = Math.max(0, gameState.timer - dt);
       if (gameState.timer <= 0) {
+        roundResolved = true;
+        if (loseSummaryEl) {
+          loseSummaryEl.textContent =
+            "Time expired before submitting the forecast. Re-engage and try again.";
+        }
+        hideForecastFeedback();
         gameState.status = GameStates.LOSE;
         updateDomReadout();
       }
@@ -2452,6 +2529,87 @@
     }
   }
 
+  function submitForecast() {
+    if (!isPlayState() || roundResolved || !areAllSensorsDeployed()) {
+      return { ok: false, reason: "not-ready" };
+    }
+    if (!gameState.selectedForecast) {
+      showForecastFeedback("Select Sunny, Windy, Rainy, or Stormy first.", "info", 2600);
+      return { ok: false, reason: "no-selection" };
+    }
+
+    const targetCondition = gameState.targetWeather.condition;
+    const isCorrect = gameState.selectedForecast === targetCondition;
+
+    if (isCorrect) {
+      roundResolved = true;
+      const timeBonus =
+        gameState.status === GameStates.LEVEL_2
+          ? Math.max(0, Math.ceil(gameState.timer)) * LEVEL_2_TIME_BONUS_PER_SECOND
+          : 0;
+      const earned = CORRECT_FORECAST_POINTS + timeBonus;
+      gameState.score += earned;
+
+      if (gameState.status === GameStates.LEVEL_1) {
+        showForecastFeedback(
+          `Accurate forecast (${gameState.targetWeather.label})! +${CORRECT_FORECAST_POINTS} pts — advancing to Level 2.`,
+          "correct",
+          1500
+        );
+        updateDomReadout();
+        advanceLevelTimeoutId = setTimeout(() => {
+          advanceLevelTimeoutId = null;
+          if (gameState.status === GameStates.LEVEL_1) {
+            resetLevel(2);
+          }
+        }, 1400);
+      } else {
+        const bonusText = timeBonus > 0 ? ` (+${timeBonus} time bonus)` : "";
+        const msg = `Forecast confirmed: ${gameState.targetWeather.label}! +${CORRECT_FORECAST_POINTS} pts${bonusText}.`;
+        showForecastFeedback(msg, "correct", 2500);
+        if (winSummaryEl) {
+          winSummaryEl.textContent = msg;
+        }
+        gameState.status = GameStates.WIN;
+        updateDomReadout();
+      }
+
+      return { ok: true, correct: true, earned, timeBonus };
+    }
+
+    // Wrong guess: deduct 1 attempt and show a short data-interpretation hint
+    gameState.attemptsLeft = Math.max(0, gameState.attemptsLeft - 1);
+    const hint =
+      WEATHER_HINTS[targetCondition] ||
+      "Compare wind speed, temperature, and pressure trends closely.";
+
+    if (gameState.attemptsLeft <= 0) {
+      roundResolved = true;
+      hideForecastFeedback();
+      if (loseSummaryEl) {
+        loseSummaryEl.textContent = `Out of attempts. Hint: ${hint}`;
+      }
+      gameState.status = GameStates.LOSE;
+      updateDomReadout();
+      return { ok: true, correct: false, lost: true, hint, attemptsLeft: 0 };
+    }
+
+    const attemptsWord = gameState.attemptsLeft === 1 ? "attempt" : "attempts";
+    showForecastFeedback(
+      `Not quite — ${hint} (${gameState.attemptsLeft} ${attemptsWord} left)`,
+      "hint",
+      4500
+    );
+    updateDomReadout();
+    return {
+      ok: true,
+      correct: false,
+      lost: false,
+      hint,
+      attemptsLeft: gameState.attemptsLeft,
+    };
+  }
+
   function bindEvents() {
     if (listenersBound) {
       return;
@@ -2513,11 +2671,7 @@
 
     if (submitForecastBtn) {
       submitForecastBtn.addEventListener("click", () => {
-        if (!isPlayState() || !areAllSensorsDeployed() || !gameState.selectedForecast) {
-          return;
-        }
-        // Hook ready for forecast evaluation, scoring, and WIN/LOSE progression
-        syncPredictionPanel();
+        submitForecast();
       });
     }
   }
@@ -2553,6 +2707,7 @@
     getCanvasPos,
     checkSlotCollision,
     areAllSensorsDeployed,
+    submitForecast,
     setState(nextState) {
       if (Object.values(GameStates).includes(nextState)) {
         gameState.status = nextState;
