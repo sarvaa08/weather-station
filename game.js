@@ -55,6 +55,326 @@
   const DEFAULT_ATTEMPTS = 3;
   const LEVEL_2_COUNTDOWN_SECONDS = 60;
   const MOUNTING_SLOT_RADIUS = 38;
+  const SENSOR_RADIUS = 28;
+
+  // Color-coded sensor tool definitions matching the three station mounting slots
+  const SENSOR_CONFIGS = Object.freeze({
+    WIND: Object.freeze({
+      type: "WIND",
+      name: "Anemometer",
+      color: "#22d3ee",
+      glow: "rgba(34, 211, 238, 0.34)",
+      bgDark: "#072c3c",
+      homeX: 340,
+      homeY: 496,
+      unit: "kt",
+    }),
+    TEMP: Object.freeze({
+      type: "TEMP",
+      name: "Thermometer",
+      color: "#fbbf24",
+      glow: "rgba(251, 191, 36, 0.34)",
+      bgDark: "#3a2808",
+      homeX: 480,
+      homeY: 496,
+      unit: "°C",
+    }),
+    PRESSURE: Object.freeze({
+      type: "PRESSURE",
+      name: "Barometer",
+      color: "#a78bfa",
+      glow: "rgba(167, 139, 250, 0.34)",
+      bgDark: "#241942",
+      homeX: 620,
+      homeY: 496,
+      unit: "hPa",
+    }),
+  });
+
+  /**
+   * Represents a draggable, color-coded weather station sensor tool.
+   */
+  class Sensor {
+    constructor({
+      type,
+      name,
+      color,
+      glow,
+      bgDark,
+      homeX,
+      homeY,
+      radius = SENSOR_RADIUS,
+      value = 0,
+      unit = "",
+      trend = "steady",
+    }) {
+      this.type = type;
+      this.name = name || type;
+      this.color = color || "#22d3ee";
+      this.glow = glow || "rgba(34, 211, 238, 0.34)";
+      this.bgDark = bgDark || "#0b2438";
+      this.homeX = homeX;
+      this.homeY = homeY;
+      this.x = homeX;
+      this.y = homeY;
+      this.radius = radius;
+      this.deployed = false;
+      this.value = value;
+      this.unit = unit;
+      this.trend = trend; // "rising" | "falling" | "steady"
+    }
+
+    reset() {
+      this.x = this.homeX;
+      this.y = this.homeY;
+      this.deployed = false;
+    }
+
+    draw(renderCtx) {
+      renderCtx.save();
+
+      // Subtle contact shadow
+      renderCtx.fillStyle = "rgba(3, 10, 22, 0.45)";
+      renderCtx.beginPath();
+      renderCtx.ellipse(this.x, this.y + this.radius * 0.72, this.radius * 0.85, 6, 0, 0, Math.PI * 2);
+      renderCtx.fill();
+
+      // Soft outer halo ring
+      renderCtx.strokeStyle = this.glow;
+      renderCtx.lineWidth = this.deployed ? 5 : 4;
+      renderCtx.beginPath();
+      renderCtx.arc(this.x, this.y, this.radius + 3, 0, Math.PI * 2);
+      renderCtx.stroke();
+
+      // Vibrant gradient badge body
+      const bodyGrad = renderCtx.createRadialGradient(
+        this.x - this.radius * 0.28,
+        this.y - this.radius * 0.32,
+        4,
+        this.x,
+        this.y,
+        this.radius
+      );
+      bodyGrad.addColorStop(0, "#193657");
+      bodyGrad.addColorStop(0.68, this.bgDark);
+      bodyGrad.addColorStop(1, "#051120");
+      renderCtx.fillStyle = bodyGrad;
+      renderCtx.beginPath();
+      renderCtx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+      renderCtx.fill();
+
+      // Crisp colored rim
+      renderCtx.strokeStyle = this.color;
+      renderCtx.lineWidth = 2.6;
+      renderCtx.beginPath();
+      renderCtx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+      renderCtx.stroke();
+
+      // Subtle upper specular highlight arc
+      renderCtx.strokeStyle = "rgba(255, 255, 255, 0.24)";
+      renderCtx.lineWidth = 1.6;
+      renderCtx.lineCap = "round";
+      renderCtx.beginPath();
+      renderCtx.arc(this.x, this.y, this.radius - 4, -Math.PI * 0.78, -Math.PI * 0.22);
+      renderCtx.stroke();
+
+      // Clean vector icon per sensor type
+      if (this.type === "WIND") {
+        this.drawAnemometerIcon(renderCtx);
+      } else if (this.type === "TEMP") {
+        this.drawThermometerIcon(renderCtx);
+      } else if (this.type === "PRESSURE") {
+        this.drawBarometerIcon(renderCtx);
+      }
+
+      // Live reading pill when deployed in a slot
+      if (this.deployed) {
+        const trendSymbol = this.trend === "rising" ? "▲" : this.trend === "falling" ? "▼" : "•";
+        const readout = `${this.value}${this.unit ? " " + this.unit : ""} ${trendSymbol}`;
+        renderCtx.font = '700 9.5px "Cascadia Code", Consolas, monospace';
+        const pillW = Math.max(54, renderCtx.measureText(readout).width + 12);
+        const pillH = 16;
+        const pillX = Math.max(6, Math.min(LOGICAL_WIDTH - pillW - 6, this.x - pillW * 0.5));
+        const pillY = Math.min(LOGICAL_HEIGHT - pillH - 6, this.y + this.radius + 5);
+
+        renderCtx.fillStyle = "rgba(5, 16, 32, 0.9)";
+        renderCtx.strokeStyle = this.color;
+        renderCtx.lineWidth = 1.2;
+        renderCtx.beginPath();
+        renderCtx.roundRect(pillX, pillY, pillW, pillH, 999);
+        renderCtx.fill();
+        renderCtx.stroke();
+
+        renderCtx.fillStyle = "#f4fbff";
+        renderCtx.textAlign = "center";
+        renderCtx.textBaseline = "middle";
+        renderCtx.fillText(readout, pillX + pillW * 0.5, pillY + pillH * 0.5 + 0.5);
+      }
+
+      renderCtx.restore();
+    }
+
+    drawAnemometerIcon(renderCtx) {
+      const spin = gameState.elapsed * (this.deployed ? 3.2 : 1.0);
+      renderCtx.save();
+      renderCtx.translate(this.x, this.y);
+      renderCtx.rotate(spin);
+
+      // Three spinning cup arms
+      renderCtx.strokeStyle = "#e0f7ff";
+      renderCtx.lineWidth = 2.2;
+      renderCtx.lineCap = "round";
+      for (let i = 0; i < 3; i += 1) {
+        const a = (i * Math.PI * 2) / 3;
+        const endX = Math.cos(a) * 12.5;
+        const endY = Math.sin(a) * 12.5;
+        renderCtx.beginPath();
+        renderCtx.moveTo(0, 0);
+        renderCtx.lineTo(endX, endY);
+        renderCtx.stroke();
+
+        renderCtx.fillStyle = this.color;
+        renderCtx.beginPath();
+        renderCtx.arc(endX, endY, 4.2, a - Math.PI * 0.15, a + Math.PI * 1.15);
+        renderCtx.closePath();
+        renderCtx.fill();
+      }
+
+      // Center rotor hub
+      renderCtx.fillStyle = "#f8fdff";
+      renderCtx.beginPath();
+      renderCtx.arc(0, 0, 3.6, 0, Math.PI * 2);
+      renderCtx.fill();
+
+      renderCtx.restore();
+    }
+
+    drawThermometerIcon(renderCtx) {
+      const cx = this.x;
+      const cy = this.y;
+
+      // Graduation tick marks
+      renderCtx.strokeStyle = "rgba(255, 240, 200, 0.72)";
+      renderCtx.lineWidth = 1.4;
+      for (let t = 0; t < 3; t += 1) {
+        const ty = cy - 9 + t * 5.2;
+        renderCtx.beginPath();
+        renderCtx.moveTo(cx + 5.5, ty);
+        renderCtx.lineTo(cx + 10.5, ty);
+        renderCtx.stroke();
+      }
+
+      // Glass outer tube & bulb
+      renderCtx.fillStyle = "rgba(255, 246, 224, 0.18)";
+      renderCtx.strokeStyle = "#fef3c7";
+      renderCtx.lineWidth = 2;
+      renderCtx.beginPath();
+      renderCtx.roundRect(cx - 4.2, cy - 15, 8.4, 21, 4.2);
+      renderCtx.fill();
+      renderCtx.stroke();
+
+      renderCtx.beginPath();
+      renderCtx.arc(cx, cy + 9.5, 6.8, 0, Math.PI * 2);
+      renderCtx.fill();
+      renderCtx.stroke();
+
+      // Mercury level scaled gently by trend
+      const levelNorm = this.trend === "rising" ? 0.78 : this.trend === "falling" ? 0.42 : 0.6;
+      const fillH = 6 + levelNorm * 12;
+      renderCtx.fillStyle = this.color;
+      renderCtx.beginPath();
+      renderCtx.roundRect(cx - 2.2, cy + 6 - fillH, 4.4, fillH + 2, 2);
+      renderCtx.fill();
+
+      renderCtx.beginPath();
+      renderCtx.arc(cx, cy + 9.5, 4.8, 0, Math.PI * 2);
+      renderCtx.fill();
+
+      // Tiny glossy bulb glint
+      renderCtx.fillStyle = "rgba(255, 255, 255, 0.65)";
+      renderCtx.beginPath();
+      renderCtx.arc(cx - 1.8, cy + 7.6, 1.5, 0, Math.PI * 2);
+      renderCtx.fill();
+    }
+
+    drawBarometerIcon(renderCtx) {
+      const cx = this.x;
+      const cy = this.y + 1;
+      const dialR = 13.5;
+
+      // Inner dial ring
+      renderCtx.fillStyle = "rgba(18, 12, 36, 0.68)";
+      renderCtx.strokeStyle = "#ede9fe";
+      renderCtx.lineWidth = 1.9;
+      renderCtx.beginPath();
+      renderCtx.arc(cx, cy, dialR, 0, Math.PI * 2);
+      renderCtx.fill();
+      renderCtx.stroke();
+
+      // Scale ticks around upper dial arc
+      renderCtx.strokeStyle = "rgba(221, 214, 254, 0.85)";
+      renderCtx.lineWidth = 1.4;
+      for (let t = 0; t <= 4; t += 1) {
+        const a = Math.PI * 0.82 + (t / 4) * Math.PI * 1.36;
+        renderCtx.beginPath();
+        renderCtx.moveTo(cx + Math.cos(a) * (dialR - 4.2), cy + Math.sin(a) * (dialR - 4.2));
+        renderCtx.lineTo(cx + Math.cos(a) * (dialR - 1.8), cy + Math.sin(a) * (dialR - 1.8));
+        renderCtx.stroke();
+      }
+
+      // Colored indicator arc
+      renderCtx.strokeStyle = this.color;
+      renderCtx.lineWidth = 2.1;
+      renderCtx.beginPath();
+      renderCtx.arc(cx, cy, dialR - 3, Math.PI * 0.85, Math.PI * 1.75);
+      renderCtx.stroke();
+
+      // Needle subtly reacting to trend
+      const baseAngle =
+        this.trend === "rising"
+          ? -Math.PI * 0.25
+          : this.trend === "falling"
+          ? Math.PI * 1.1
+          : -Math.PI * 0.55;
+      const needleAngle = baseAngle + Math.sin(gameState.elapsed * 2.0) * 0.12;
+      renderCtx.strokeStyle = "#f5f3ff";
+      renderCtx.lineWidth = 2;
+      renderCtx.lineCap = "round";
+      renderCtx.beginPath();
+      renderCtx.moveTo(cx, cy);
+      renderCtx.lineTo(cx + Math.cos(needleAngle) * 9.5, cy + Math.sin(needleAngle) * 9.5);
+      renderCtx.stroke();
+
+      // Center cap
+      renderCtx.fillStyle = this.color;
+      renderCtx.beginPath();
+      renderCtx.arc(cx, cy, 2.7, 0, Math.PI * 2);
+      renderCtx.fill();
+    }
+  }
+
+  function createSensors(levelNumber = 1) {
+    const config = LEVEL_CONFIGS[levelNumber] || LEVEL_CONFIGS[1];
+    const weather = config.targetWeather;
+    const isSquall = weather.condition === "SQUALL";
+    return [
+      new Sensor({
+        ...SENSOR_CONFIGS.WIND,
+        value: weather.windSpeed,
+        trend: isSquall ? "rising" : "steady",
+      }),
+      new Sensor({
+        ...SENSOR_CONFIGS.TEMP,
+        value: weather.temperatureC,
+        trend: isSquall ? "falling" : "rising",
+      }),
+      new Sensor({
+        ...SENSOR_CONFIGS.PRESSURE,
+        value: weather.pressureHpa,
+        trend: isSquall ? "falling" : "steady",
+      }),
+    ];
+  }
 
   // Target sensor mounting slots positioned across the three station zones (within 960x540)
   function createMountingSlots() {
@@ -77,8 +397,8 @@
         radius: MOUNTING_SLOT_RADIUS,
         label: "TEMP",
         occupiedBy: null,
-        color: "#fb923c",
-        glow: "rgba(251, 146, 60, 0.34)",
+        color: "#fbbf24",
+        glow: "rgba(251, 191, 36, 0.34)",
         labelY: 280,
       },
       {
@@ -88,8 +408,8 @@
         radius: MOUNTING_SLOT_RADIUS,
         label: "PRESSURE",
         occupiedBy: null,
-        color: "#facc15",
-        glow: "rgba(250, 204, 21, 0.34)",
+        color: "#a78bfa",
+        glow: "rgba(167, 139, 250, 0.34)",
         labelY: 276,
       },
     ];
@@ -108,6 +428,7 @@
         label: "Coastal Breeze",
         windSpeed: 12.4,
         windDirectionDeg: 90,
+        temperatureC: 21.5,
         pressureHpa: 1016,
         humidityPct: 58,
       }),
@@ -121,6 +442,7 @@
         label: "Approaching Squall",
         windSpeed: 28.0,
         windDirectionDeg: 225,
+        temperatureC: 15.2,
         pressureHpa: 998,
         humidityPct: 84,
       }),
@@ -137,7 +459,7 @@
     return {
       stars: createStars(42),
       windStreaks: createWindStreaks(levelNumber === 2 ? 24 : 18, windMultiplier),
-      sensors: [],
+      sensors: createSensors(levelNumber),
       particles: [],
     };
   }
@@ -1403,11 +1725,50 @@
     }
   }
 
+  function drawSensorDock(renderCtx) {
+    const dockX = 286;
+    const dockY = 462;
+    const dockW = 388;
+    const dockH = 68;
+
+    renderCtx.save();
+    renderCtx.fillStyle = "rgba(5, 16, 32, 0.78)";
+    renderCtx.strokeStyle = "rgba(114, 169, 240, 0.32)";
+    renderCtx.lineWidth = 1.4;
+    renderCtx.beginPath();
+    renderCtx.roundRect(dockX, dockY, dockW, dockH, 16);
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    // Subtle slot pad under each sensor's home coordinates
+    const { sensors } = gameState.entities;
+    for (let i = 0; i < sensors.length; i += 1) {
+      const sensor = sensors[i];
+      renderCtx.strokeStyle = "rgba(160, 200, 240, 0.18)";
+      renderCtx.lineWidth = 1.2;
+      renderCtx.setLineDash([4, 4]);
+      renderCtx.beginPath();
+      renderCtx.arc(sensor.homeX, sensor.homeY, sensor.radius - 1, 0, Math.PI * 2);
+      renderCtx.stroke();
+      renderCtx.setLineDash([]);
+    }
+    renderCtx.restore();
+  }
+
+  function drawSensors(renderCtx) {
+    const { sensors } = gameState.entities;
+    for (let i = 0; i < sensors.length; i += 1) {
+      sensors[i].draw(renderCtx);
+    }
+  }
+
   function render() {
     drawBackground(ctx);
     drawStars();
     drawWindStreaks();
     drawMountingSlots(ctx);
+    drawSensorDock(ctx);
+    drawSensors(ctx);
     drawHudOverlay();
   }
 
@@ -1492,6 +1853,8 @@
   window.WeatherStation = Object.freeze({
     GameStates,
     ZONES,
+    SENSOR_CONFIGS,
+    Sensor,
     mountingSlots,
     gameState,
     resetLevel,
