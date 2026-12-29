@@ -54,6 +54,48 @@
 
   const DEFAULT_ATTEMPTS = 3;
   const LEVEL_2_COUNTDOWN_SECONDS = 60;
+  const MOUNTING_SLOT_RADIUS = 38;
+
+  // Target sensor mounting slots positioned across the three station zones (within 960x540)
+  function createMountingSlots() {
+    return [
+      {
+        id: "WIND",
+        x: 154,
+        y: 224,
+        radius: MOUNTING_SLOT_RADIUS,
+        label: "WIND",
+        occupiedBy: null,
+        color: "#22d3ee",
+        glow: "rgba(34, 211, 238, 0.34)",
+        labelY: 278,
+      },
+      {
+        id: "TEMP",
+        x: 555,
+        y: 334,
+        radius: MOUNTING_SLOT_RADIUS,
+        label: "TEMP",
+        occupiedBy: null,
+        color: "#fb923c",
+        glow: "rgba(251, 146, 60, 0.34)",
+        labelY: 280,
+      },
+      {
+        id: "PRESSURE",
+        x: 788,
+        y: 330,
+        radius: MOUNTING_SLOT_RADIUS,
+        label: "PRESSURE",
+        occupiedBy: null,
+        color: "#facc15",
+        glow: "rgba(250, 204, 21, 0.34)",
+        labelY: 276,
+      },
+    ];
+  }
+
+  const mountingSlots = createMountingSlots();
 
   // Baseline level definitions used by resetLevel() to populate targetWeather cleanly
   const LEVEL_CONFIGS = Object.freeze({
@@ -109,6 +151,7 @@
     attemptsLeft: DEFAULT_ATTEMPTS,
     targetWeather: createTargetWeather(1),
     deployedSensor: null,
+    mountingSlots,
 
     // Runtime & rendering metrics
     elapsed: 0,
@@ -180,6 +223,11 @@
     gameState.attemptsLeft = DEFAULT_ATTEMPTS;
     gameState.targetWeather = createTargetWeather(normalizedLevel);
     gameState.deployedSensor = null;
+
+    // Clear all mounting slots in place so external references stay valid
+    for (let i = 0; i < mountingSlots.length; i += 1) {
+      mountingSlots[i].occupiedBy = null;
+    }
 
     // Reset weather instrument kinematics and transient entity collections
     gameState.windSpeed = gameState.targetWeather.windSpeed;
@@ -1271,10 +1319,95 @@
     ctx.restore();
   }
 
+  function drawMountingSlots(renderCtx) {
+    const pulse = 0.5 + 0.5 * Math.sin(gameState.elapsed * 3.0);
+
+    for (let i = 0; i < mountingSlots.length; i += 1) {
+      const slot = mountingSlots[i];
+      const isOccupied = Boolean(slot.occupiedBy);
+      const labelY = typeof slot.labelY === "number" ? slot.labelY : slot.y - slot.radius - 16;
+
+      renderCtx.save();
+
+      // Soft translucent interior wash so the target reads immediately
+      const fillGrad = renderCtx.createRadialGradient(
+        slot.x,
+        slot.y,
+        4,
+        slot.x,
+        slot.y,
+        slot.radius
+      );
+      fillGrad.addColorStop(0, isOccupied ? "rgba(52, 211, 153, 0.22)" : "rgba(6, 20, 38, 0.22)");
+      fillGrad.addColorStop(1, isOccupied ? "rgba(52, 211, 153, 0.08)" : slot.glow);
+      renderCtx.fillStyle = fillGrad;
+      renderCtx.beginPath();
+      renderCtx.arc(slot.x, slot.y, slot.radius, 0, Math.PI * 2);
+      renderCtx.fill();
+
+      // Vibrant outer color glow ring
+      renderCtx.strokeStyle = isOccupied ? "#34d399" : slot.color;
+      renderCtx.lineWidth = isOccupied ? 2.6 : 2.2;
+      renderCtx.globalAlpha = isOccupied ? 0.92 : 0.45 + pulse * 0.35;
+      renderCtx.beginPath();
+      renderCtx.arc(slot.x, slot.y, slot.radius + 4 + (isOccupied ? 0 : pulse * 2), 0, Math.PI * 2);
+      renderCtx.stroke();
+      renderCtx.globalAlpha = 1;
+
+      // Rotating dashed circular outline at exact slot radius (38)
+      renderCtx.strokeStyle = isOccupied ? "#6ee7b7" : slot.color;
+      renderCtx.lineWidth = 2.5;
+      renderCtx.lineCap = "round";
+      renderCtx.setLineDash([8, 6]);
+      renderCtx.lineDashOffset = isOccupied ? 0 : -gameState.elapsed * 18;
+      renderCtx.beginPath();
+      renderCtx.arc(slot.x, slot.y, slot.radius, 0, Math.PI * 2);
+      renderCtx.stroke();
+      renderCtx.setLineDash([]);
+
+      // Precision mounting ticks (N / E / S / W)
+      renderCtx.strokeStyle = "rgba(240, 250, 255, 0.78)";
+      renderCtx.lineWidth = 1.6;
+      renderCtx.beginPath();
+      for (let t = 0; t < 4; t += 1) {
+        const angle = (t * Math.PI) / 2;
+        const innerR = slot.radius - 6;
+        const outerR = slot.radius + 2;
+        renderCtx.moveTo(slot.x + Math.cos(angle) * innerR, slot.y + Math.sin(angle) * innerR);
+        renderCtx.lineTo(slot.x + Math.cos(angle) * outerR, slot.y + Math.sin(angle) * outerR);
+      }
+      renderCtx.stroke();
+
+      // Clear high-contrast pill label identifying which sensor belongs here
+      renderCtx.font = '700 10.5px "Cascadia Code", Consolas, monospace';
+      const textWidth = renderCtx.measureText(slot.label).width;
+      const pillW = textWidth + 16;
+      const pillH = 19;
+      const pillX = Math.max(8, Math.min(LOGICAL_WIDTH - pillW - 8, slot.x - pillW * 0.5));
+      const pillY = Math.max(8, Math.min(LOGICAL_HEIGHT - pillH - 8, labelY - pillH * 0.5));
+
+      renderCtx.fillStyle = "rgba(5, 16, 32, 0.88)";
+      renderCtx.strokeStyle = isOccupied ? "#34d399" : slot.color;
+      renderCtx.lineWidth = 1.4;
+      renderCtx.beginPath();
+      renderCtx.roundRect(pillX, pillY, pillW, pillH, 999);
+      renderCtx.fill();
+      renderCtx.stroke();
+
+      renderCtx.fillStyle = isOccupied ? "#a7f3d0" : "#f4fbff";
+      renderCtx.textAlign = "center";
+      renderCtx.textBaseline = "middle";
+      renderCtx.fillText(slot.label, pillX + pillW * 0.5, pillY + pillH * 0.5 + 0.5);
+
+      renderCtx.restore();
+    }
+  }
+
   function render() {
     drawBackground(ctx);
     drawStars();
     drawWindStreaks();
+    drawMountingSlots(ctx);
     drawHudOverlay();
   }
 
@@ -1359,9 +1492,11 @@
   window.WeatherStation = Object.freeze({
     GameStates,
     ZONES,
+    mountingSlots,
     gameState,
     resetLevel,
     drawBackground,
+    drawMountingSlots,
     setState(nextState) {
       if (Object.values(GameStates).includes(nextState)) {
         gameState.status = nextState;
