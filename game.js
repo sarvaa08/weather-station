@@ -68,7 +68,7 @@
       bgDark: "#072c3c",
       homeX: 240,
       homeY: 484,
-      unit: "kt",
+      unit: "km/h",
     }),
     TEMP: Object.freeze({
       type: "TEMP",
@@ -122,9 +122,15 @@
       this.deployed = false;
       this.returning = false;
       this.slotId = null;
+      this.baseValue = value;
       this.value = value;
       this.unit = unit;
       this.trend = trend; // "rising" | "falling" | "steady"
+      this.phaseOffset =
+        type === "WIND" ? 0.0 : type === "TEMP" ? 2.1 : 4.2;
+      this.noiseOffset = 0;
+      this.prevValue = value;
+      this.trendTimer = 0;
       this.hovered = false;
       this.hoverScale = 1;
     }
@@ -135,6 +141,10 @@
       this.deployed = false;
       this.returning = false;
       this.slotId = null;
+      this.value = this.baseValue;
+      this.prevValue = this.baseValue;
+      this.noiseOffset = 0;
+      this.trendTimer = 0;
       this.hovered = false;
       this.hoverScale = 1;
     }
@@ -388,25 +398,24 @@
     }
   }
 
-  function createSensors(levelNumber = 1) {
-    const config = LEVEL_CONFIGS[levelNumber] || LEVEL_CONFIGS[1];
-    const weather = config.targetWeather;
-    const isSquall = weather.condition === "SQUALL";
+  function createSensors(targetWeather = gameState.targetWeather) {
+    const weather = targetWeather || createTargetWeather(1);
+    const pattern = WEATHER_PATTERNS[weather.condition] || WEATHER_PATTERNS.SUNNY;
     return [
       new Sensor({
         ...SENSOR_CONFIGS.WIND,
         value: weather.windSpeed,
-        trend: isSquall ? "rising" : "steady",
+        trend: pattern.wind.trend,
       }),
       new Sensor({
         ...SENSOR_CONFIGS.TEMP,
         value: weather.temperatureC,
-        trend: isSquall ? "falling" : "rising",
+        trend: pattern.temp.trend,
       }),
       new Sensor({
         ...SENSOR_CONFIGS.PRESSURE,
         value: weather.pressureHpa,
-        trend: isSquall ? "falling" : "steady",
+        trend: pattern.pressure.trend,
       }),
     ];
   }
@@ -452,52 +461,127 @@
 
   const mountingSlots = createMountingSlots();
 
+  // Weather simulation engine patterns with realistic meteorological ranges
+  const WEATHER_PATTERNS = Object.freeze({
+    SUNNY: Object.freeze({
+      id: "SUNNY",
+      label: "Sunny",
+      description: "Light breeze, warm air, high steady pressure",
+      wind: Object.freeze({ min: 5, max: 18, unit: "km/h", amp: 2.0, freq: 0.55, noise: 0.45, trend: "steady" }),
+      temp: Object.freeze({ min: 24, max: 32, unit: "°C", amp: 0.8, freq: 0.26, noise: 0.16, trend: "rising" }),
+      pressure: Object.freeze({ min: 1018, max: 1028, unit: "hPa", amp: 1.2, freq: 0.22, noise: 0.25, trend: "rising" }),
+      humidityPct: 48,
+      windDirectionDeg: 95,
+    }),
+    WINDY: Object.freeze({
+      id: "WINDY",
+      label: "Windy",
+      description: "Brisk gusts, mild temperature, moderate pressure",
+      wind: Object.freeze({ min: 32, max: 52, unit: "km/h", amp: 4.5, freq: 1.05, noise: 1.0, trend: "rising" }),
+      temp: Object.freeze({ min: 16, max: 23, unit: "°C", amp: 0.9, freq: 0.34, noise: 0.2, trend: "steady" }),
+      pressure: Object.freeze({ min: 1006, max: 1014, unit: "hPa", amp: 1.6, freq: 0.3, noise: 0.3, trend: "steady" }),
+      humidityPct: 56,
+      windDirectionDeg: 265,
+    }),
+    RAINY: Object.freeze({
+      id: "RAINY",
+      label: "Rainy",
+      description: "Steady wind, cool air, falling pressure",
+      wind: Object.freeze({ min: 18, max: 34, unit: "km/h", amp: 3.0, freq: 0.72, noise: 0.65, trend: "steady" }),
+      temp: Object.freeze({ min: 12, max: 18, unit: "°C", amp: 0.7, freq: 0.28, noise: 0.18, trend: "falling" }),
+      pressure: Object.freeze({ min: 998, max: 1007, unit: "hPa", amp: 1.8, freq: 0.34, noise: 0.35, trend: "falling" }),
+      humidityPct: 86,
+      windDirectionDeg: 210,
+    }),
+    STORMY: Object.freeze({
+      id: "STORMY",
+      label: "Stormy",
+      description: "Strong gale gusts, cooler air, deep low pressure",
+      wind: Object.freeze({ min: 54, max: 82, unit: "km/h", amp: 6.2, freq: 1.4, noise: 1.5, trend: "rising" }),
+      temp: Object.freeze({ min: 10, max: 16, unit: "°C", amp: 1.1, freq: 0.42, noise: 0.24, trend: "falling" }),
+      pressure: Object.freeze({ min: 980, max: 995, unit: "hPa", amp: 2.2, freq: 0.46, noise: 0.45, trend: "falling" }),
+      humidityPct: 92,
+      windDirectionDeg: 235,
+    }),
+  });
+
+  const WEATHER_PATTERN_KEYS = Object.freeze(Object.keys(WEATHER_PATTERNS));
+
+  function randomInRange(min, max, decimals = 1) {
+    const raw = min + Math.random() * (max - min);
+    const factor = 10 ** decimals;
+    return Math.round(raw * factor) / factor;
+  }
+
+  function pickTargetWeather(patternKey = null) {
+    const resolvedKey =
+      patternKey && WEATHER_PATTERNS[patternKey]
+        ? patternKey
+        : WEATHER_PATTERN_KEYS[Math.floor(Math.random() * WEATHER_PATTERN_KEYS.length)];
+    const pattern = WEATHER_PATTERNS[resolvedKey];
+
+    // Keep baseline slightly inset from hard bounds so sin+noise stays comfortably realistic
+    const windMargin = (pattern.wind.max - pattern.wind.min) * 0.2;
+    const tempMargin = (pattern.temp.max - pattern.temp.min) * 0.2;
+    const pressureMargin = (pattern.pressure.max - pattern.pressure.min) * 0.2;
+
+    return {
+      pattern: resolvedKey,
+      condition: resolvedKey,
+      label: pattern.label,
+      description: pattern.description,
+      windSpeed: randomInRange(pattern.wind.min + windMargin, pattern.wind.max - windMargin, 1),
+      temperatureC: randomInRange(pattern.temp.min + tempMargin, pattern.temp.max - tempMargin, 1),
+      pressureHpa: randomInRange(
+        pattern.pressure.min + pressureMargin,
+        pattern.pressure.max - pressureMargin,
+        0
+      ),
+      windDirectionDeg: pattern.windDirectionDeg,
+      humidityPct: pattern.humidityPct,
+      ranges: {
+        wind: pattern.wind,
+        temp: pattern.temp,
+        pressure: pattern.pressure,
+      },
+    };
+  }
+
   // Baseline level definitions used by resetLevel() to populate targetWeather cleanly
   const LEVEL_CONFIGS = Object.freeze({
     1: {
       level: 1,
       state: GameStates.LEVEL_1,
       timeLimit: null, // Training mode (untimed)
-      targetWeather: Object.freeze({
-        condition: "CLEAR",
-        label: "Coastal Breeze",
-        windSpeed: 12.4,
-        windDirectionDeg: 90,
-        temperatureC: 21.5,
-        pressureHpa: 1016,
-        humidityPct: 58,
-      }),
+      defaultPattern: "SUNNY",
     },
     2: {
       level: 2,
       state: GameStates.LEVEL_2,
       timeLimit: LEVEL_2_COUNTDOWN_SECONDS,
-      targetWeather: Object.freeze({
-        condition: "SQUALL",
-        label: "Approaching Squall",
-        windSpeed: 28.0,
-        windDirectionDeg: 225,
-        temperatureC: 15.2,
-        pressureHpa: 998,
-        humidityPct: 84,
-      }),
+      defaultPattern: null, // Randomized from WEATHER_PATTERNS on start
     },
   });
 
-  function createTargetWeather(levelNumber) {
+  function createTargetWeather(levelNumber, patternKey = null) {
     const config = LEVEL_CONFIGS[levelNumber] || LEVEL_CONFIGS[1];
-    return { ...config.targetWeather };
+    return pickTargetWeather(patternKey || config.defaultPattern);
   }
 
-  function createLevelEntities(levelNumber) {
-    const windMultiplier = levelNumber === 2 ? 1.65 : 1;
+  function createLevelEntities(levelNumber, targetWeather) {
+    const weather = targetWeather || createTargetWeather(levelNumber);
+    const isStrongWind = weather.condition === "WINDY" || weather.condition === "STORMY";
+    const windMultiplier =
+      weather.condition === "STORMY" ? 1.85 : weather.condition === "WINDY" ? 1.45 : weather.condition === "RAINY" ? 1.15 : 1.0;
     return {
       stars: createStars(42),
-      windStreaks: createWindStreaks(levelNumber === 2 ? 24 : 18, windMultiplier),
-      sensors: createSensors(levelNumber),
+      windStreaks: createWindStreaks(isStrongWind ? 26 : 18, windMultiplier),
+      sensors: createSensors(weather),
       particles: [],
     };
   }
+
+  const initialTargetWeather = createTargetWeather(1);
 
   // Centralized game state & global simulation data
   const gameState = {
@@ -506,7 +590,7 @@
     timer: 0,
     currentLevel: 1,
     attemptsLeft: DEFAULT_ATTEMPTS,
-    targetWeather: createTargetWeather(1),
+    targetWeather: initialTargetWeather,
     deployedSensor: null,
     mountingSlots,
     hoveredSensor: null,
@@ -526,13 +610,13 @@
     uiSyncTimer: 0,
 
     // Ambient atmosphere state
-    windSpeed: 12.4, // knots (baseline ambient breeze)
+    windSpeed: initialTargetWeather.windSpeed, // km/h
     windAngle: 0,
     anemometerPhase: 0,
     radarPhase: 0,
 
     // All dynamic/drawable world entities
-    entities: createLevelEntities(1),
+    entities: createLevelEntities(1, initialTargetWeather),
   };
 
   let listenersBound = false;
@@ -573,7 +657,7 @@
   /**
    * Resets all level-scoped state and entities cleanly without duplicating event listeners.
    */
-  function resetLevel(levelNumber = 1) {
+  function resetLevel(levelNumber = 1, patternKey = null) {
     const normalizedLevel = LEVEL_CONFIGS[levelNumber] ? levelNumber : 1;
     const config = LEVEL_CONFIGS[normalizedLevel];
 
@@ -584,7 +668,7 @@
     }
     gameState.timer = config.timeLimit !== null ? config.timeLimit : 0;
     gameState.attemptsLeft = DEFAULT_ATTEMPTS;
-    gameState.targetWeather = createTargetWeather(normalizedLevel);
+    gameState.targetWeather = createTargetWeather(normalizedLevel, patternKey || null);
     gameState.deployedSensor = null;
     gameState.hoveredSensor = null;
     gameState.draggedSensor = null;
@@ -605,7 +689,7 @@
     gameState.windAngle = 0;
     gameState.anemometerPhase = 0;
     gameState.radarPhase = 0;
-    gameState.entities = createLevelEntities(normalizedLevel);
+    gameState.entities = createLevelEntities(normalizedLevel, gameState.targetWeather);
 
     updateDomReadout();
   }
@@ -711,25 +795,31 @@
       }
     }
 
-    // Smooth ambient breeze oscillation around current target weather wind speed
-    const baseWind = gameState.targetWeather ? gameState.targetWeather.windSpeed : 12.4;
-    gameState.windSpeed =
-      baseWind + Math.sin(gameState.elapsed * 0.55) * 3.1 + Math.sin(gameState.elapsed * 1.4) * 0.9;
+    // Smooth ambient breeze oscillation around current target weather wind speed (km/h)
+    const activePattern =
+      WEATHER_PATTERNS[gameState.targetWeather?.condition] || WEATHER_PATTERNS.SUNNY;
+    const baseWind = gameState.targetWeather ? gameState.targetWeather.windSpeed : 12.0;
+    gameState.windSpeed = Math.max(
+      0,
+      baseWind +
+        Math.sin(gameState.elapsed * activePattern.wind.freq) * activePattern.wind.amp +
+        Math.sin(gameState.elapsed * 1.4) * 0.9
+    );
     gameState.windAngle = Math.sin(gameState.elapsed * 0.4) * 0.22;
-    gameState.anemometerPhase += dt * (1.8 + gameState.windSpeed * 0.26);
+    gameState.anemometerPhase += dt * (1.8 + gameState.windSpeed * 0.14);
     gameState.radarPhase = (gameState.radarPhase + dt * 0.65) % 1;
 
     // Advance drifting wind streaks
     const { windStreaks, sensors } = gameState.entities;
     for (let i = 0; i < windStreaks.length; i += 1) {
       const streak = windStreaks[i];
-      streak.x += (streak.speed + gameState.windSpeed * 3.5) * dt;
+      streak.x += (streak.speed + gameState.windSpeed * 2.1) * dt;
       if (streak.x - streak.length > LOGICAL_WIDTH) {
         streak.x = -streak.length;
       }
     }
 
-    // Smoothly interpolate hover scale and dock return animation for each sensor
+    // Smoothly interpolate hover scale, dock return, and live sensor reading fluctuations
     const scaleStep = Math.min(1, dt * 14);
     const returnStep = 1 - Math.exp(-14 * dt);
     for (let i = 0; i < sensors.length; i += 1) {
@@ -747,6 +837,43 @@
           sensor.x = sensor.homeX;
           sensor.y = sensor.homeY;
           sensor.returning = false;
+        }
+      }
+
+      // Gentle live weather fluctuations (sine wave + small smoothed noise) on deployed sensors
+      if (sensor.deployed) {
+        const spec =
+          sensor.type === "WIND"
+            ? activePattern.wind
+            : sensor.type === "TEMP"
+            ? activePattern.temp
+            : activePattern.pressure;
+        const decimals = sensor.type === "PRESSURE" ? 0 : 1;
+        const wave = Math.sin(gameState.elapsed * spec.freq + sensor.phaseOffset) * spec.amp;
+        const targetNoise = (Math.random() * 2 - 1) * spec.noise;
+        const noiseAlpha = Math.min(1, dt * 3.5);
+        sensor.noiseOffset += (targetNoise - sensor.noiseOffset) * noiseAlpha;
+
+        const fluctuated = Math.max(
+          spec.min,
+          Math.min(spec.max, sensor.baseValue + wave + sensor.noiseOffset)
+        );
+        const factor = 10 ** decimals;
+        sensor.value = Math.round(fluctuated * factor) / factor;
+
+        sensor.trendTimer += dt;
+        if (sensor.trendTimer >= 0.45) {
+          sensor.trendTimer = 0;
+          const delta = sensor.value - sensor.prevValue;
+          const threshold = sensor.type === "PRESSURE" ? 0.4 : 0.15;
+          if (delta > threshold) {
+            sensor.trend = "rising";
+          } else if (delta < -threshold) {
+            sensor.trend = "falling";
+          } else {
+            sensor.trend = "steady";
+          }
+          sensor.prevValue = sensor.value;
         }
       }
     }
@@ -790,7 +917,8 @@
   }
 
   function drawSkyLayer(renderCtx) {
-    const isSquall = gameState.targetWeather && gameState.targetWeather.condition === "SQUALL";
+    const cond = gameState.targetWeather && gameState.targetWeather.condition;
+    const isSquall = cond === "STORMY" || cond === "RAINY";
 
     // Vibrant layered sky gradient (crisp coastal day in Level 1, dramatic teal-indigo in Squall)
     const sky = renderCtx.createLinearGradient(0, 0, 0, 390);
@@ -856,7 +984,8 @@
   }
 
   function drawClouds(renderCtx) {
-    const isSquall = gameState.targetWeather && gameState.targetWeather.condition === "SQUALL";
+    const cond = gameState.targetWeather && gameState.targetWeather.condition;
+    const isSquall = cond === "STORMY" || cond === "RAINY";
     const drift = gameState.elapsed * (isSquall ? 14 : 6);
     const cloudDefs = [
       { baseX: 110, y: 108, scale: 1.0, alpha: isSquall ? 0.42 : 0.72 },
@@ -1689,7 +1818,7 @@
     ctx.fillText(`SCORE ${String(gameState.score).padStart(4, "0")} · LVL ${gameState.currentLevel}`, LOGICAL_WIDTH - 40, 50);
     ctx.fillStyle = "rgba(142, 169, 204, 0.9)";
     ctx.fillText(`ATTEMPTS ${gameState.attemptsLeft} · T ${gameState.timer.toFixed(1)}S`, LOGICAL_WIDTH - 40, 68);
-    ctx.fillText(`WIND ${gameState.windSpeed.toFixed(1)} KT · DPR ${viewport.dpr.toFixed(2)}x`, LOGICAL_WIDTH - 40, 86);
+    ctx.fillText(`WIND ${gameState.windSpeed.toFixed(1)} KM/H · DPR ${viewport.dpr.toFixed(2)}x`, LOGICAL_WIDTH - 40, 86);
 
     // Compact status labels tucked cleanly in the outer dock corners (clear of the 3 sensors)
     ctx.textAlign = "left";
@@ -2246,11 +2375,13 @@
     GameStates,
     ZONES,
     DOCK_RECT,
+    WEATHER_PATTERNS,
     SENSOR_CONFIGS,
     Sensor,
     mountingSlots,
     gameState,
     resetLevel,
+    pickTargetWeather,
     drawBackground,
     drawMountingSlots,
     drawSensorDock,
