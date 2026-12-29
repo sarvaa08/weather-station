@@ -506,6 +506,10 @@
     deployedSensor: null,
     mountingSlots,
     hoveredSensor: null,
+    draggedSensor: null,
+    activePointerId: null,
+    dragOffsetX: 0,
+    dragOffsetY: 0,
     pointer: { x: -1, y: -1, inside: false },
 
     // Runtime & rendering metrics
@@ -579,6 +583,10 @@
     gameState.targetWeather = createTargetWeather(normalizedLevel);
     gameState.deployedSensor = null;
     gameState.hoveredSensor = null;
+    gameState.draggedSensor = null;
+    gameState.activePointerId = null;
+    gameState.dragOffsetX = 0;
+    gameState.dragOffsetY = 0;
     if (canvas && canvas.style) {
       canvas.style.cursor = "default";
     }
@@ -1838,17 +1846,18 @@
 
   function drawSensors(renderCtx) {
     const { sensors } = gameState.entities;
-    // Draw hovered sensor last so its glow and subtle scale-up sit cleanly above siblings
-    let hovered = null;
+    // Draw hovered or actively dragged sensor last so it stays cleanly above siblings
+    let topSensor = null;
     for (let i = 0; i < sensors.length; i += 1) {
-      if (sensors[i].hovered) {
-        hovered = sensors[i];
+      const sensor = sensors[i];
+      if (sensor === gameState.draggedSensor || (!gameState.draggedSensor && sensor.hovered)) {
+        topSensor = sensor;
         continue;
       }
-      sensors[i].draw(renderCtx);
+      sensor.draw(renderCtx);
     }
-    if (hovered) {
-      hovered.draw(renderCtx);
+    if (topSensor) {
+      topSensor.draw(renderCtx);
     }
   }
 
@@ -1887,14 +1896,34 @@
     window.requestAnimationFrame(loop);
   }
 
-  function getLogicalPointerPosition(event) {
+  /**
+   * Converts pointer client coordinates into the 960x540 logical Canvas coordinate space,
+   * accounting for responsive CSS scaling.
+   */
+  function getCanvasPos(e) {
     const rect = canvas.getBoundingClientRect();
     const width = rect.width || 1;
     const height = rect.height || 1;
     return {
-      x: ((event.clientX - rect.left) / width) * LOGICAL_WIDTH,
-      y: ((event.clientY - rect.top) / height) * LOGICAL_HEIGHT,
+      x: ((e.clientX - rect.left) / width) * LOGICAL_WIDTH,
+      y: ((e.clientY - rect.top) / height) * LOGICAL_HEIGHT,
     };
+  }
+
+  function clampSensorToCanvas(sensor, x, y) {
+    const minX = sensor.radius;
+    const maxX = LOGICAL_WIDTH - sensor.radius;
+    const minY = sensor.radius;
+    const maxY = LOGICAL_HEIGHT - sensor.radius;
+    sensor.x = Math.max(minX, Math.min(maxX, x));
+    sensor.y = Math.max(minY, Math.min(maxY, y));
+  }
+
+  function isPlayState() {
+    return (
+      gameState.status === GameStates.LEVEL_1 ||
+      gameState.status === GameStates.LEVEL_2
+    );
   }
 
   function updateHoveredSensor(px, py) {
@@ -1913,19 +1942,151 @@
 
     gameState.hoveredSensor = found;
     if (canvas && canvas.style) {
-      canvas.style.cursor = found ? "pointer" : "default";
+      if (found && !found.deployed && isPlayState()) {
+        canvas.style.cursor = "grab";
+      } else if (found) {
+        canvas.style.cursor = "pointer";
+      } else {
+        canvas.style.cursor = "default";
+      }
+    }
+  }
+
+  function handlePointerDown(event) {
+    if (!isPlayState()) {
+      return;
+    }
+    if (event.pointerType === "mouse" && event.button !== 0) {
+      return;
+    }
+    if (gameState.draggedSensor) {
+      return;
+    }
+
+    const pos = getCanvasPos(event);
+    gameState.pointer.x = pos.x;
+    gameState.pointer.y = pos.y;
+    gameState.pointer.inside = true;
+
+    const { sensors } = gameState.entities;
+    let picked = null;
+    for (let i = sensors.length - 1; i >= 0; i -= 1) {
+      const candidate = sensors[i];
+      if (!candidate.deployed && candidate.containsPoint(pos.x, pos.y, 6)) {
+        picked = candidate;
+        break;
+      }
+    }
+
+    if (!picked) {
+      return;
+    }
+
+    if (typeof event.preventDefault === "function") {
+      event.preventDefault();
+    }
+
+    gameState.draggedSensor = picked;
+    gameState.activePointerId = event.pointerId;
+    gameState.dragOffsetX = picked.x - pos.x;
+    gameState.dragOffsetY = picked.y - pos.y;
+
+    for (let i = 0; i < sensors.length; i += 1) {
+      sensors[i].hovered = sensors[i] === picked;
+    }
+    gameState.hoveredSensor = picked;
+
+    if (canvas && canvas.style) {
+      canvas.style.cursor = "grabbing";
+    }
+    if (typeof canvas.setPointerCapture === "function" && event.pointerId !== undefined) {
+      try {
+        canvas.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore capture errors on synthetic or unsupported pointers
+      }
     }
   }
 
   function handlePointerMove(event) {
-    const pos = getLogicalPointerPosition(event);
+    const pos = getCanvasPos(event);
     gameState.pointer.x = pos.x;
     gameState.pointer.y = pos.y;
     gameState.pointer.inside = true;
+
+    if (
+      gameState.draggedSensor &&
+      (gameState.activePointerId === null ||
+        event.pointerId === undefined ||
+        event.pointerId === gameState.activePointerId)
+    ) {
+      if (typeof event.preventDefault === "function") {
+        event.preventDefault();
+      }
+      clampSensorToCanvas(
+        gameState.draggedSensor,
+        pos.x + gameState.dragOffsetX,
+        pos.y + gameState.dragOffsetY
+      );
+      if (canvas && canvas.style) {
+        canvas.style.cursor = "grabbing";
+      }
+      return;
+    }
+
+    updateHoveredSensor(pos.x, pos.y);
+  }
+
+  function handlePointerUp(event) {
+    if (!gameState.draggedSensor) {
+      return;
+    }
+    if (
+      gameState.activePointerId !== null &&
+      event.pointerId !== undefined &&
+      event.pointerId !== gameState.activePointerId
+    ) {
+      return;
+    }
+
+    const pos = getCanvasPos(event);
+    gameState.pointer.x = pos.x;
+    gameState.pointer.y = pos.y;
+
+    clampSensorToCanvas(
+      gameState.draggedSensor,
+      pos.x + gameState.dragOffsetX,
+      pos.y + gameState.dragOffsetY
+    );
+
+    if (
+      typeof canvas.releasePointerCapture === "function" &&
+      event.pointerId !== undefined
+    ) {
+      try {
+        if (
+          typeof canvas.hasPointerCapture !== "function" ||
+          canvas.hasPointerCapture(event.pointerId)
+        ) {
+          canvas.releasePointerCapture(event.pointerId);
+        }
+      } catch {
+        // Ignore release errors on synthetic or already-released pointers
+      }
+    }
+
+    gameState.draggedSensor = null;
+    gameState.activePointerId = null;
+    gameState.dragOffsetX = 0;
+    gameState.dragOffsetY = 0;
+
     updateHoveredSensor(pos.x, pos.y);
   }
 
   function handlePointerLeave() {
+    if (gameState.draggedSensor) {
+      return;
+    }
     gameState.pointer.inside = false;
     gameState.pointer.x = -1;
     gameState.pointer.y = -1;
@@ -1952,7 +2113,10 @@
       resizeObserver.observe(canvasStage);
     }
 
+    canvas.addEventListener("pointerdown", handlePointerDown);
     canvas.addEventListener("pointermove", handlePointerMove);
+    canvas.addEventListener("pointerup", handlePointerUp);
+    canvas.addEventListener("pointercancel", handlePointerUp);
     canvas.addEventListener("pointerleave", handlePointerLeave);
 
     if (startBtn) {
@@ -2007,6 +2171,7 @@
     drawBackground,
     drawMountingSlots,
     drawSensorDock,
+    getCanvasPos,
     setState(nextState) {
       if (Object.values(GameStates).includes(nextState)) {
         gameState.status = nextState;
