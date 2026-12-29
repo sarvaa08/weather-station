@@ -318,45 +318,850 @@
     }
   }
 
-  function drawSkyAndGrid() {
-    const sky = ctx.createLinearGradient(0, 0, 0, LOGICAL_HEIGHT);
-    sky.addColorStop(0, "#050d1d");
-    sky.addColorStop(0.55, "#0a1c38");
-    sky.addColorStop(0.8, "#102d54");
-    sky.addColorStop(1, "#081426");
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  // Logical coordinate bounds for the three interactive station zones (within 960x540)
+  const ZONES = Object.freeze({
+    windTower: Object.freeze({ id: "windTower", label: "WIND TOWER", x: 58, y: 132, width: 196, height: 288 }),
+    groundStation: Object.freeze({ id: "groundStation", label: "GROUND STATION", x: 326, y: 294, width: 300, height: 132 }),
+    pressureDeck: Object.freeze({ id: "pressureDeck", label: "COASTAL PRESSURE DECK", x: 660, y: 312, width: 266, height: 120 }),
+  });
 
-    // Subtle atmospheric horizon glow
-    const horizonGlow = ctx.createRadialGradient(
-      LOGICAL_WIDTH * 0.5,
-      405,
-      20,
-      LOGICAL_WIDTH * 0.5,
-      405,
-      420
-    );
-    horizonGlow.addColorStop(0, "rgba(76, 201, 240, 0.16)");
-    horizonGlow.addColorStop(0.55, "rgba(59, 130, 246, 0.06)");
-    horizonGlow.addColorStop(1, "rgba(59, 130, 246, 0)");
-    ctx.fillStyle = horizonGlow;
-    ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+  /**
+   * Draws the complete vibrant 2D weather station scene strictly inside 960x540:
+   * layered sky gradient, clouds, distant hills, coastal bay, left wind tower,
+   * center ground station platform, and right coastal pressure deck.
+   */
+  function drawBackground(renderCtx) {
+    renderCtx.save();
+    renderCtx.beginPath();
+    renderCtx.rect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    renderCtx.clip();
 
-    // Subtle calibrated logical coordinate grid (40px intervals)
-    ctx.save();
-    ctx.strokeStyle = "rgba(114, 169, 240, 0.055)";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let x = 40; x < LOGICAL_WIDTH; x += 40) {
-      ctx.moveTo(x + 0.5, 0);
-      ctx.lineTo(x + 0.5, LOGICAL_HEIGHT);
+    drawSkyLayer(renderCtx);
+    drawClouds(renderCtx);
+    drawDistantHills(renderCtx);
+    drawCoastalWater(renderCtx);
+    drawForegroundTerrain(renderCtx);
+    drawWindTowerZone(renderCtx);
+    drawGroundStationZone(renderCtx);
+    drawCoastalPressureDeckZone(renderCtx);
+
+    renderCtx.restore();
+  }
+
+  function drawSkyLayer(renderCtx) {
+    const isSquall = gameState.targetWeather && gameState.targetWeather.condition === "SQUALL";
+
+    // Vibrant layered sky gradient (crisp coastal day in Level 1, dramatic teal-indigo in Squall)
+    const sky = renderCtx.createLinearGradient(0, 0, 0, 390);
+    if (isSquall) {
+      sky.addColorStop(0, "#0b2040");
+      sky.addColorStop(0.38, "#164069");
+      sky.addColorStop(0.72, "#25688c");
+      sky.addColorStop(1, "#5ca2b8");
+    } else {
+      sky.addColorStop(0, "#0d2f63");
+      sky.addColorStop(0.34, "#1b5ea3");
+      sky.addColorStop(0.68, "#399bd1");
+      sky.addColorStop(0.9, "#7fd1e6");
+      sky.addColorStop(1, "#f6d9a8");
     }
-    for (let y = 40; y < LOGICAL_HEIGHT; y += 40) {
-      ctx.moveTo(0, y + 0.5);
-      ctx.lineTo(LOGICAL_WIDTH, y + 0.5);
+    renderCtx.fillStyle = sky;
+    renderCtx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    // Sun disc and warm coastal halo (upper-right balances the tall wind tower on the left)
+    const sunX = 768;
+    const sunY = 128;
+    const sunHalo = renderCtx.createRadialGradient(sunX, sunY, 10, sunX, sunY, 165);
+    if (isSquall) {
+      sunHalo.addColorStop(0, "rgba(195, 228, 240, 0.55)");
+      sunHalo.addColorStop(0.35, "rgba(110, 185, 212, 0.22)");
+      sunHalo.addColorStop(1, "rgba(56, 128, 162, 0)");
+    } else {
+      sunHalo.addColorStop(0, "rgba(255, 246, 204, 0.92)");
+      sunHalo.addColorStop(0.28, "rgba(255, 218, 140, 0.42)");
+      sunHalo.addColorStop(0.62, "rgba(127, 209, 230, 0.16)");
+      sunHalo.addColorStop(1, "rgba(57, 155, 209, 0)");
     }
-    ctx.stroke();
-    ctx.restore();
+    renderCtx.fillStyle = sunHalo;
+    renderCtx.fillRect(0, 0, LOGICAL_WIDTH, 390);
+
+    renderCtx.fillStyle = isSquall ? "rgba(220, 240, 248, 0.65)" : "#fff4c9";
+    renderCtx.beginPath();
+    renderCtx.arc(sunX, sunY, 26, 0, Math.PI * 2);
+    renderCtx.fill();
+
+    // Subtle atmospheric horizon band glow
+    const horizonBand = renderCtx.createLinearGradient(0, 270, 0, 395);
+    horizonBand.addColorStop(0, "rgba(135, 220, 240, 0)");
+    horizonBand.addColorStop(1, isSquall ? "rgba(92, 162, 184, 0.26)" : "rgba(255, 225, 170, 0.28)");
+    renderCtx.fillStyle = horizonBand;
+    renderCtx.fillRect(0, 270, LOGICAL_WIDTH, 125);
+
+    // Subtle scientific grid overlay across the upper atmosphere
+    renderCtx.save();
+    renderCtx.strokeStyle = "rgba(220, 244, 255, 0.055)";
+    renderCtx.lineWidth = 1;
+    renderCtx.beginPath();
+    for (let x = 60; x < LOGICAL_WIDTH; x += 60) {
+      renderCtx.moveTo(x + 0.5, 0);
+      renderCtx.lineTo(x + 0.5, 390);
+    }
+    for (let y = 60; y < 390; y += 60) {
+      renderCtx.moveTo(0, y + 0.5);
+      renderCtx.lineTo(LOGICAL_WIDTH, y + 0.5);
+    }
+    renderCtx.stroke();
+    renderCtx.restore();
+  }
+
+  function drawClouds(renderCtx) {
+    const isSquall = gameState.targetWeather && gameState.targetWeather.condition === "SQUALL";
+    const drift = gameState.elapsed * (isSquall ? 14 : 6);
+    const cloudDefs = [
+      { baseX: 110, y: 108, scale: 1.0, alpha: isSquall ? 0.42 : 0.72 },
+      { baseX: 390, y: 84, scale: 1.25, alpha: isSquall ? 0.48 : 0.65 },
+      { baseX: 640, y: 132, scale: 0.9, alpha: isSquall ? 0.36 : 0.58 },
+      { baseX: 845, y: 98, scale: 0.78, alpha: isSquall ? 0.42 : 0.55 },
+    ];
+
+    renderCtx.save();
+    for (let i = 0; i < cloudDefs.length; i += 1) {
+      const c = cloudDefs[i];
+      // Keep cloud centers drifting cleanly inside 0..960 logical space
+      const cx = 60 + ((c.baseX + drift * (0.6 + i * 0.14)) % (LOGICAL_WIDTH - 120));
+      const cy = c.y;
+      const s = c.scale;
+
+      renderCtx.fillStyle = isSquall
+        ? `rgba(176, 204, 224, ${c.alpha})`
+        : `rgba(244, 250, 255, ${c.alpha})`;
+      renderCtx.beginPath();
+      renderCtx.ellipse(cx, cy, 46 * s, 16 * s, 0, 0, Math.PI * 2);
+      renderCtx.ellipse(cx - 26 * s, cy + 5 * s, 30 * s, 12 * s, 0, 0, Math.PI * 2);
+      renderCtx.ellipse(cx + 28 * s, cy + 6 * s, 32 * s, 11 * s, 0, 0, Math.PI * 2);
+      renderCtx.ellipse(cx - 6 * s, cy - 8 * s, 24 * s, 13 * s, 0, 0, Math.PI * 2);
+      renderCtx.fill();
+
+      // Soft tinted underside
+      renderCtx.fillStyle = isSquall
+        ? `rgba(82, 116, 148, ${(c.alpha * 0.5).toFixed(2)})`
+        : `rgba(155, 208, 232, ${(c.alpha * 0.45).toFixed(2)})`;
+      renderCtx.beginPath();
+      renderCtx.ellipse(cx, cy + 9 * s, 44 * s, 6 * s, 0, 0, Math.PI * 2);
+      renderCtx.fill();
+    }
+    renderCtx.restore();
+  }
+
+  function drawDistantHills(renderCtx) {
+    // Far mountain ridge
+    const farGrad = renderCtx.createLinearGradient(0, 260, 0, 395);
+    farGrad.addColorStop(0, "#356f9e");
+    farGrad.addColorStop(1, "#225078");
+    renderCtx.fillStyle = farGrad;
+    renderCtx.beginPath();
+    renderCtx.moveTo(0, 336);
+    renderCtx.quadraticCurveTo(95, 268, 210, 314);
+    renderCtx.quadraticCurveTo(325, 258, 455, 318);
+    renderCtx.quadraticCurveTo(580, 276, 705, 330);
+    renderCtx.quadraticCurveTo(835, 304, LOGICAL_WIDTH, 344);
+    renderCtx.lineTo(LOGICAL_WIDTH, 415);
+    renderCtx.lineTo(0, 415);
+    renderCtx.closePath();
+    renderCtx.fill();
+
+    // Subtle sunlit ridge highlight along far hills
+    renderCtx.strokeStyle = "rgba(182, 232, 248, 0.25)";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(0, 336);
+    renderCtx.quadraticCurveTo(95, 268, 210, 314);
+    renderCtx.quadraticCurveTo(325, 258, 455, 318);
+    renderCtx.quadraticCurveTo(580, 276, 705, 330);
+    renderCtx.quadraticCurveTo(835, 304, LOGICAL_WIDTH, 344);
+    renderCtx.stroke();
+
+    // Mid-ground rolling coastal hills
+    const midGrad = renderCtx.createLinearGradient(0, 318, 0, 420);
+    midGrad.addColorStop(0, "#247d72");
+    midGrad.addColorStop(1, "#164e52");
+    renderCtx.fillStyle = midGrad;
+    renderCtx.beginPath();
+    renderCtx.moveTo(0, 358);
+    renderCtx.quadraticCurveTo(130, 318, 270, 354);
+    renderCtx.quadraticCurveTo(420, 314, 565, 360);
+    renderCtx.quadraticCurveTo(645, 342, 720, 376);
+    renderCtx.lineTo(720, 425);
+    renderCtx.lineTo(0, 425);
+    renderCtx.closePath();
+    renderCtx.fill();
+  }
+
+  function drawCoastalWater(renderCtx) {
+    // Shimmering bay water on the right side behind & beneath the pressure deck
+    const waterTop = 376;
+    const waterGrad = renderCtx.createLinearGradient(0, waterTop, 0, LOGICAL_HEIGHT);
+    waterGrad.addColorStop(0, "#1d85ad");
+    waterGrad.addColorStop(0.28, "#14638c");
+    waterGrad.addColorStop(0.68, "#0d3e63");
+    waterGrad.addColorStop(1, "#07243d");
+    renderCtx.fillStyle = waterGrad;
+    renderCtx.fillRect(620, waterTop, LOGICAL_WIDTH - 620, LOGICAL_HEIGHT - waterTop);
+
+    // Bright horizon waterline sheen
+    renderCtx.strokeStyle = "rgba(180, 240, 255, 0.55)";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(620, waterTop + 1);
+    renderCtx.lineTo(LOGICAL_WIDTH, waterTop + 1);
+    renderCtx.stroke();
+
+    // Sun shimmer column on the water
+    const shimmer = renderCtx.createLinearGradient(768, waterTop, 768, 495);
+    shimmer.addColorStop(0, "rgba(255, 232, 165, 0.36)");
+    shimmer.addColorStop(1, "rgba(255, 232, 165, 0)");
+    renderCtx.fillStyle = shimmer;
+    renderCtx.fillRect(726, waterTop, 84, 118);
+
+    // Animated wave crests
+    renderCtx.save();
+    renderCtx.strokeStyle = "rgba(170, 236, 255, 0.34)";
+    renderCtx.lineWidth = 1.6;
+    renderCtx.lineCap = "round";
+    for (let row = 0; row < 5; row += 1) {
+      const y = waterTop + 18 + row * 28;
+      const offset = Math.sin(gameState.elapsed * (1.2 + row * 0.2) + row * 1.4) * 14;
+      for (let col = 0; col < 3; col += 1) {
+        const startX = 668 + col * 92 + offset;
+        const clampedStart = Math.max(636, startX);
+        const clampedEnd = Math.min(LOGICAL_WIDTH - 12, startX + 36 + row * 6);
+        if (clampedEnd > clampedStart) {
+          renderCtx.beginPath();
+          renderCtx.moveTo(clampedStart, y);
+          renderCtx.lineTo(clampedEnd, y);
+          renderCtx.stroke();
+        }
+      }
+    }
+    renderCtx.restore();
+  }
+
+  function drawForegroundTerrain(renderCtx) {
+    // Lush coastal headland covering left and center zones, sloping to seawall near x=655
+    const turfGrad = renderCtx.createLinearGradient(0, 384, 0, LOGICAL_HEIGHT);
+    turfGrad.addColorStop(0, "#2d8d66");
+    turfGrad.addColorStop(0.24, "#1e6b54");
+    turfGrad.addColorStop(0.6, "#12423d");
+    turfGrad.addColorStop(1, "#0a242c");
+
+    renderCtx.fillStyle = turfGrad;
+    renderCtx.beginPath();
+    renderCtx.moveTo(0, 398);
+    renderCtx.quadraticCurveTo(155, 384, 305, 396);
+    renderCtx.quadraticCurveTo(475, 390, 628, 394);
+    renderCtx.lineTo(664, 422);
+    renderCtx.lineTo(664, LOGICAL_HEIGHT);
+    renderCtx.lineTo(0, LOGICAL_HEIGHT);
+    renderCtx.closePath();
+    renderCtx.fill();
+
+    // Soft bright grass edge highlight along ridge
+    renderCtx.strokeStyle = "rgba(128, 232, 178, 0.45)";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(0, 398);
+    renderCtx.quadraticCurveTo(155, 384, 305, 396);
+    renderCtx.quadraticCurveTo(475, 390, 628, 394);
+    renderCtx.stroke();
+
+    // Concrete seawall retaining edge meeting the bay
+    const wallGrad = renderCtx.createLinearGradient(628, 394, 668, 540);
+    wallGrad.addColorStop(0, "#5c7a96");
+    wallGrad.addColorStop(0.5, "#3a546e");
+    wallGrad.addColorStop(1, "#1e3045");
+    renderCtx.fillStyle = wallGrad;
+    renderCtx.beginPath();
+    renderCtx.moveTo(626, 392);
+    renderCtx.lineTo(646, 392);
+    renderCtx.lineTo(676, 540);
+    renderCtx.lineTo(644, 540);
+    renderCtx.closePath();
+    renderCtx.fill();
+
+    renderCtx.strokeStyle = "rgba(190, 224, 248, 0.4)";
+    renderCtx.lineWidth = 1.5;
+    renderCtx.beginPath();
+    renderCtx.moveTo(626, 392);
+    renderCtx.lineTo(646, 392);
+    renderCtx.lineTo(676, 540);
+    renderCtx.stroke();
+
+    // Subtle walkway path connecting Wind Tower -> Ground Station -> Pressure Deck
+    renderCtx.fillStyle = "rgba(182, 206, 228, 0.22)";
+    renderCtx.beginPath();
+    renderCtx.roundRect(190, 412, 456, 10, 4);
+    renderCtx.fill();
+    renderCtx.strokeStyle = "rgba(120, 215, 245, 0.25)";
+    renderCtx.lineWidth = 1;
+    renderCtx.stroke();
+
+    // Small foreground grass tufts for organic polish
+    const tuftXs = [36, 82, 276, 304, 606];
+    renderCtx.strokeStyle = "rgba(92, 208, 152, 0.45)";
+    renderCtx.lineWidth = 1.5;
+    for (let i = 0; i < tuftXs.length; i += 1) {
+      const tx = tuftXs[i];
+      const ty = 432 + (i % 2) * 18;
+      renderCtx.beginPath();
+      renderCtx.moveTo(tx, ty);
+      renderCtx.lineTo(tx - 4, ty - 7);
+      renderCtx.moveTo(tx, ty);
+      renderCtx.lineTo(tx + 1, ty - 9);
+      renderCtx.moveTo(tx, ty);
+      renderCtx.lineTo(tx + 6, ty - 6);
+      renderCtx.stroke();
+    }
+  }
+
+  function drawZoneLabel(renderCtx, text, centerX, y, accentColor) {
+    renderCtx.save();
+    renderCtx.font = '600 10px "Cascadia Code", Consolas, monospace';
+    const textWidth = renderCtx.measureText(text).width;
+    const padX = 10;
+    const pillW = textWidth + padX * 2;
+    const pillH = 20;
+    const pillX = Math.max(12, Math.min(LOGICAL_WIDTH - pillW - 12, centerX - pillW * 0.5));
+    const pillY = y - pillH * 0.5;
+
+    renderCtx.fillStyle = "rgba(6, 19, 36, 0.78)";
+    renderCtx.strokeStyle = accentColor;
+    renderCtx.lineWidth = 1;
+    renderCtx.beginPath();
+    renderCtx.roundRect(pillX, pillY, pillW, pillH, 999);
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    renderCtx.fillStyle = "#e6f5ff";
+    renderCtx.textAlign = "center";
+    renderCtx.textBaseline = "middle";
+    renderCtx.fillText(text, pillX + pillW * 0.5, pillY + pillH * 0.5 + 0.5);
+    renderCtx.restore();
+  }
+
+  function drawWindTowerZone(renderCtx) {
+    const cx = 154;
+    const baseY = 398;
+
+    // Concrete foundation pad
+    renderCtx.fillStyle = "rgba(4, 16, 28, 0.35)";
+    renderCtx.beginPath();
+    renderCtx.ellipse(cx, baseY + 18, 66, 8, 0, 0, Math.PI * 2);
+    renderCtx.fill();
+
+    renderCtx.fillStyle = "#6c87a3";
+    renderCtx.strokeStyle = "rgba(210, 232, 250, 0.45)";
+    renderCtx.lineWidth = 1.5;
+    renderCtx.beginPath();
+    renderCtx.roundRect(cx - 52, baseY - 2, 104, 18, [4, 4, 2, 2]);
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    // Base junction box
+    renderCtx.fillStyle = "#22466e";
+    renderCtx.beginPath();
+    renderCtx.roundRect(cx - 18, baseY - 24, 36, 22, 3);
+    renderCtx.fill();
+    renderCtx.stroke();
+    renderCtx.fillStyle = "#4cc9f0";
+    renderCtx.fillRect(cx - 9, baseY - 15, 18, 3);
+
+    // Tapered steel lattice tower legs
+    const topY = 152;
+    const topHalfW = 7;
+    const botHalfW = 30;
+    renderCtx.strokeStyle = "#d9e8f6";
+    renderCtx.lineWidth = 3;
+    renderCtx.beginPath();
+    renderCtx.moveTo(cx - botHalfW, baseY - 24);
+    renderCtx.lineTo(cx - topHalfW, topY);
+    renderCtx.moveTo(cx + botHalfW, baseY - 24);
+    renderCtx.lineTo(cx + topHalfW, topY);
+    renderCtx.stroke();
+
+    // Red-white aviation stripe segments along the upper legs
+    renderCtx.strokeStyle = "#f26b5e";
+    renderCtx.lineWidth = 3;
+    for (let s = 0; s < 3; s += 1) {
+      const t0 = 0.6 + s * 0.14;
+      const t1 = t0 + 0.08;
+      const y0 = baseY - 24 + (topY - (baseY - 24)) * t0;
+      const y1 = baseY - 24 + (topY - (baseY - 24)) * t1;
+      const w0 = botHalfW + (topHalfW - botHalfW) * t0;
+      const w1 = botHalfW + (topHalfW - botHalfW) * t1;
+      renderCtx.beginPath();
+      renderCtx.moveTo(cx - w0, y0);
+      renderCtx.lineTo(cx - w1, y1);
+      renderCtx.moveTo(cx + w0, y0);
+      renderCtx.lineTo(cx + w1, y1);
+      renderCtx.stroke();
+    }
+
+    // Horizontal rungs and X-bracing
+    const levels = 6;
+    renderCtx.strokeStyle = "rgba(198, 224, 245, 0.65)";
+    renderCtx.lineWidth = 1.4;
+    for (let i = 0; i < levels; i += 1) {
+      const t0 = i / levels;
+      const t1 = (i + 1) / levels;
+      const y0 = baseY - 24 + (topY - (baseY - 24)) * t0;
+      const y1 = baseY - 24 + (topY - (baseY - 24)) * t1;
+      const w0 = botHalfW + (topHalfW - botHalfW) * t0;
+      const w1 = botHalfW + (topHalfW - botHalfW) * t1;
+      renderCtx.beginPath();
+      renderCtx.moveTo(cx - w0, y0);
+      renderCtx.lineTo(cx + w0, y0);
+      renderCtx.moveTo(cx - w0, y0);
+      renderCtx.lineTo(cx + w1, y1);
+      renderCtx.moveTo(cx + w0, y0);
+      renderCtx.lineTo(cx - w1, y1);
+      renderCtx.stroke();
+    }
+
+    // Mid-tower maintenance catwalk platform
+    renderCtx.fillStyle = "#2b4d70";
+    renderCtx.strokeStyle = "#8bc8e8";
+    renderCtx.lineWidth = 1.25;
+    renderCtx.fillRect(cx - 32, 248, 64, 6);
+    renderCtx.strokeRect(cx - 32, 248, 64, 6);
+    renderCtx.beginPath();
+    renderCtx.moveTo(cx - 32, 238);
+    renderCtx.lineTo(cx + 32, 238);
+    renderCtx.moveTo(cx - 32, 238);
+    renderCtx.lineTo(cx - 32, 248);
+    renderCtx.moveTo(cx + 32, 238);
+    renderCtx.lineTo(cx + 32, 248);
+    renderCtx.stroke();
+
+    // Instrument crossbar
+    const barY = 178;
+    renderCtx.strokeStyle = "#e6f3ff";
+    renderCtx.lineWidth = 2.6;
+    renderCtx.beginPath();
+    renderCtx.moveTo(cx - 46, barY);
+    renderCtx.lineTo(cx + 46, barY);
+    renderCtx.stroke();
+
+    // Rotating 3-cup anemometer (left arm)
+    const anemX = cx - 42;
+    const anemY = barY - 12;
+    renderCtx.strokeStyle = "#cfe3f7";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(anemX, barY);
+    renderCtx.lineTo(anemX, anemY);
+    renderCtx.stroke();
+
+    for (let i = 0; i < 3; i += 1) {
+      const angle = gameState.anemometerPhase + (i * Math.PI * 2) / 3;
+      const cupOffsetX = Math.cos(angle) * 14;
+      const cupScale = 0.68 + 0.32 * (Math.sin(angle) * 0.5 + 0.5);
+      renderCtx.strokeStyle = "rgba(220, 240, 255, 0.85)";
+      renderCtx.lineWidth = 1.5;
+      renderCtx.beginPath();
+      renderCtx.moveTo(anemX, anemY);
+      renderCtx.lineTo(anemX + cupOffsetX, anemY);
+      renderCtx.stroke();
+
+      renderCtx.fillStyle = "#4cc9f0";
+      renderCtx.beginPath();
+      renderCtx.arc(anemX + cupOffsetX, anemY, 3.6 * cupScale, 0, Math.PI * 2);
+      renderCtx.fill();
+    }
+
+    // Oscillating wind vane (right arm)
+    const vaneX = cx + 42;
+    const vaneY = barY - 12;
+    renderCtx.strokeStyle = "#cfe3f7";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(vaneX, barY);
+    renderCtx.lineTo(vaneX, vaneY);
+    renderCtx.stroke();
+
+    renderCtx.save();
+    renderCtx.translate(vaneX, vaneY);
+    renderCtx.rotate(gameState.windAngle);
+    renderCtx.strokeStyle = "#f2fbff";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(-14, 0);
+    renderCtx.lineTo(14, 0);
+    renderCtx.stroke();
+    renderCtx.fillStyle = "#34d399";
+    renderCtx.beginPath();
+    renderCtx.moveTo(17, 0);
+    renderCtx.lineTo(9, -4.5);
+    renderCtx.lineTo(9, 4.5);
+    renderCtx.closePath();
+    renderCtx.fill();
+    renderCtx.restore();
+
+    // Apex aviation beacon
+    const beaconPulse = 0.5 + 0.5 * Math.sin(gameState.elapsed * 3.8);
+    renderCtx.fillStyle = `rgba(255, 110, 96, ${(0.35 + beaconPulse * 0.55).toFixed(3)})`;
+    renderCtx.beginPath();
+    renderCtx.arc(cx, topY - 4, 8, 0, Math.PI * 2);
+    renderCtx.fill();
+    renderCtx.fillStyle = "#ffd6cf";
+    renderCtx.beginPath();
+    renderCtx.arc(cx, topY - 4, 3, 0, Math.PI * 2);
+    renderCtx.fill();
+
+    // Secondary mast with fluttering windsock
+    const sockX = 228;
+    const sockTopY = 326;
+    renderCtx.strokeStyle = "#d9e8f6";
+    renderCtx.lineWidth = 2.5;
+    renderCtx.beginPath();
+    renderCtx.moveTo(sockX, baseY + 6);
+    renderCtx.lineTo(sockX, sockTopY);
+    renderCtx.stroke();
+
+    const wave = Math.sin(gameState.elapsed * 5.2) * 3.5;
+    const sockLen = 34 + Math.min(10, gameState.windSpeed * 0.25);
+    renderCtx.save();
+    renderCtx.beginPath();
+    renderCtx.moveTo(sockX, sockTopY);
+    renderCtx.lineTo(sockX + sockLen, sockTopY + 5 + wave);
+    renderCtx.lineTo(sockX + sockLen, sockTopY + 13 + wave);
+    renderCtx.lineTo(sockX, sockTopY + 14);
+    renderCtx.closePath();
+    renderCtx.fillStyle = "#f97316";
+    renderCtx.fill();
+    renderCtx.strokeStyle = "rgba(255, 255, 255, 0.8)";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(sockX + sockLen * 0.34, sockTopY + 2 + wave * 0.35);
+    renderCtx.lineTo(sockX + sockLen * 0.34, sockTopY + 13 + wave * 0.35);
+    renderCtx.moveTo(sockX + sockLen * 0.68, sockTopY + 3.5 + wave * 0.7);
+    renderCtx.lineTo(sockX + sockLen * 0.68, sockTopY + 13 + wave * 0.7);
+    renderCtx.stroke();
+    renderCtx.restore();
+
+    drawZoneLabel(renderCtx, ZONES.windTower.label, cx, 456, "rgba(76, 201, 240, 0.65)");
+  }
+
+  function drawGroundStationZone(renderCtx) {
+    const cx = 476;
+    const platX = 332;
+    const platY = 384;
+    const platW = 288;
+    const platH = 34;
+
+    // Ground contact shadow
+    renderCtx.fillStyle = "rgba(4, 16, 28, 0.38)";
+    renderCtx.beginPath();
+    renderCtx.ellipse(cx, platY + platH + 2, 152, 9, 0, 0, Math.PI * 2);
+    renderCtx.fill();
+
+    // Raised concrete platform deck
+    const deckGrad = renderCtx.createLinearGradient(0, platY, 0, platY + platH);
+    deckGrad.addColorStop(0, "#8ba4bd");
+    deckGrad.addColorStop(0.28, "#56728f");
+    deckGrad.addColorStop(1, "#2f4761");
+    renderCtx.fillStyle = deckGrad;
+    renderCtx.strokeStyle = "rgba(218, 238, 255, 0.5)";
+    renderCtx.lineWidth = 1.5;
+    renderCtx.beginPath();
+    renderCtx.roundRect(platX, platY, platW, platH, [6, 6, 3, 3]);
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    // Safety trim accent bar along deck top
+    renderCtx.fillStyle = "#38bdf8";
+    renderCtx.fillRect(platX + 10, platY + 6, platW - 20, 4);
+
+    // Subtle yellow hazard corner ticks
+    renderCtx.fillStyle = "#facc15";
+    renderCtx.fillRect(platX + 10, platY + 6, 18, 4);
+    renderCtx.fillRect(platX + platW - 28, platY + 6, 18, 4);
+
+    // Access stairs on left side of platform
+    renderCtx.fillStyle = "#48637d";
+    renderCtx.fillRect(platX - 16, platY + 12, 16, 22);
+    renderCtx.fillRect(platX - 28, platY + 23, 12, 11);
+
+    // Expanding sensor radar pulse emanating from cabin dish
+    const pulseX = 446;
+    const pulseY = 304;
+    const pulseRadius = 18 + gameState.radarPhase * 112;
+    const pulseAlpha = (1 - gameState.radarPhase) * 0.42;
+    renderCtx.save();
+    renderCtx.strokeStyle = `rgba(92, 225, 255, ${pulseAlpha.toFixed(3)})`;
+    renderCtx.lineWidth = 1.8;
+    renderCtx.beginPath();
+    renderCtx.arc(pulseX, pulseY, pulseRadius, -Math.PI * 0.9, -Math.PI * 0.1);
+    renderCtx.stroke();
+    renderCtx.restore();
+
+    // Main telemetry cabin shelter
+    const cabX = 396;
+    const cabY = 322;
+    const cabW = 104;
+    const cabH = 62;
+    const cabGrad = renderCtx.createLinearGradient(cabX, cabY, cabX, cabY + cabH);
+    cabGrad.addColorStop(0, "#eef6fc");
+    cabGrad.addColorStop(1, "#bdd2e3");
+    renderCtx.fillStyle = cabGrad;
+    renderCtx.strokeStyle = "#5c7a96";
+    renderCtx.lineWidth = 1.5;
+    renderCtx.beginPath();
+    renderCtx.roundRect(cabX, cabY, cabW, cabH, [5, 5, 0, 0]);
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    // Tilted solar roof panel
+    renderCtx.fillStyle = "#173c66";
+    renderCtx.strokeStyle = "#67c8f2";
+    renderCtx.lineWidth = 1.5;
+    renderCtx.beginPath();
+    renderCtx.moveTo(cabX - 8, cabY + 2);
+    renderCtx.lineTo(cabX + cabW + 8, cabY - 10);
+    renderCtx.lineTo(cabX + cabW + 10, cabY - 3);
+    renderCtx.lineTo(cabX - 6, cabY + 9);
+    renderCtx.closePath();
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    // Telemetry console window with glowing scanline
+    renderCtx.fillStyle = "#0e2947";
+    renderCtx.beginPath();
+    renderCtx.roundRect(cabX + 14, cabY + 18, 44, 24, 3);
+    renderCtx.fill();
+    renderCtx.strokeStyle = "#4cc9f0";
+    renderCtx.lineWidth = 1.2;
+    renderCtx.stroke();
+
+    // Live mini waveform inside cabin window
+    renderCtx.strokeStyle = "#34d399";
+    renderCtx.lineWidth = 1.5;
+    renderCtx.beginPath();
+    for (let i = 0; i <= 6; i += 1) {
+      const wx = cabX + 18 + i * 6;
+      const wy = cabY + 30 + Math.sin(gameState.elapsed * 3.5 + i * 0.9) * 5;
+      if (i === 0) {
+        renderCtx.moveTo(wx, wy);
+      } else {
+        renderCtx.lineTo(wx, wy);
+      }
+    }
+    renderCtx.stroke();
+
+    // Cabin door
+    renderCtx.fillStyle = "#607c99";
+    renderCtx.fillRect(cabX + 68, cabY + 18, 24, 44);
+    renderCtx.fillStyle = "#4cc9f0";
+    renderCtx.fillRect(cabX + 74, cabY + 24, 12, 10);
+
+    // Roof radar dome / dish
+    renderCtx.strokeStyle = "#dcebf7";
+    renderCtx.lineWidth = 2.4;
+    renderCtx.beginPath();
+    renderCtx.moveTo(pulseX, cabY - 3);
+    renderCtx.lineTo(pulseX, pulseY + 8);
+    renderCtx.stroke();
+    renderCtx.fillStyle = "#f4fbff";
+    renderCtx.beginPath();
+    renderCtx.arc(pulseX, pulseY + 2, 10, Math.PI, 0);
+    renderCtx.closePath();
+    renderCtx.fill();
+    renderCtx.fillStyle = "#4cc9f0";
+    renderCtx.beginPath();
+    renderCtx.arc(pulseX, pulseY, 3, 0, Math.PI * 2);
+    renderCtx.fill();
+
+    // Stevenson screen (louvered temperature shelter) on the right side of the deck
+    const stevX = 532;
+    const stevY = 342;
+    renderCtx.strokeStyle = "#7a93ab";
+    renderCtx.lineWidth = 2.5;
+    renderCtx.beginPath();
+    renderCtx.moveTo(stevX + 8, stevY + 28);
+    renderCtx.lineTo(stevX + 8, platY);
+    renderCtx.moveTo(stevX + 38, stevY + 28);
+    renderCtx.lineTo(stevX + 38, platY);
+    renderCtx.stroke();
+
+    renderCtx.fillStyle = "#f1f7fc";
+    renderCtx.strokeStyle = "#6b88a4";
+    renderCtx.lineWidth = 1.4;
+    renderCtx.beginPath();
+    renderCtx.roundRect(stevX, stevY, 46, 28, 3);
+    renderCtx.fill();
+    renderCtx.stroke();
+    // Slanted roof overhang
+    renderCtx.fillStyle = "#d4e4f2";
+    renderCtx.fillRect(stevX - 4, stevY - 5, 54, 6);
+    // Louver slats
+    renderCtx.strokeStyle = "#7c9ab6";
+    renderCtx.lineWidth = 1.4;
+    for (let s = 0; s < 3; s += 1) {
+      const ly = stevY + 8 + s * 7;
+      renderCtx.beginPath();
+      renderCtx.moveTo(stevX + 6, ly);
+      renderCtx.lineTo(stevX + 40, ly);
+      renderCtx.stroke();
+    }
+
+    // Rain gauge cylinder on the left side of the deck
+    renderCtx.fillStyle = "rgba(130, 212, 245, 0.35)";
+    renderCtx.strokeStyle = "#dceeff";
+    renderCtx.lineWidth = 1.5;
+    renderCtx.beginPath();
+    renderCtx.roundRect(356, 352, 16, 32, 3);
+    renderCtx.fill();
+    renderCtx.stroke();
+    renderCtx.fillStyle = "rgba(56, 189, 248, 0.72)";
+    renderCtx.fillRect(358, 368, 12, 14);
+
+    drawZoneLabel(renderCtx, ZONES.groundStation.label, cx, 456, "rgba(52, 211, 153, 0.7)");
+  }
+
+  function drawCoastalPressureDeckZone(renderCtx) {
+    const deckX = 656;
+    const deckY = 386;
+    const deckW = 264;
+    const deckH = 18;
+    const centerX = deckX + deckW * 0.5;
+
+    // Support pilings standing in coastal bay water
+    const pilingXs = [682, 748, 816, 886];
+    for (let i = 0; i < pilingXs.length; i += 1) {
+      const px = pilingXs[i];
+      const pileGrad = renderCtx.createLinearGradient(px - 6, deckY, px + 6, deckY);
+      pileGrad.addColorStop(0, "#3b2c20");
+      pileGrad.addColorStop(0.5, "#6b4f3a");
+      pileGrad.addColorStop(1, "#2f2218");
+      renderCtx.fillStyle = pileGrad;
+      renderCtx.fillRect(px - 6, deckY + deckH, 12, 76);
+
+      // Subtle water ripple ring where piling meets water
+      renderCtx.strokeStyle = "rgba(180, 238, 255, 0.45)";
+      renderCtx.lineWidth = 1.4;
+      renderCtx.beginPath();
+      renderCtx.ellipse(px, deckY + deckH + 74, 13, 3.5, 0, 0, Math.PI * 2);
+      renderCtx.stroke();
+    }
+
+    // Rear guardrail posts and cables
+    renderCtx.strokeStyle = "rgba(214, 236, 250, 0.65)";
+    renderCtx.lineWidth = 1.4;
+    for (let rx = deckX + 16; rx <= deckX + deckW - 14; rx += 46) {
+      renderCtx.beginPath();
+      renderCtx.moveTo(rx, deckY);
+      renderCtx.lineTo(rx, deckY - 26);
+      renderCtx.stroke();
+    }
+    renderCtx.beginPath();
+    renderCtx.moveTo(deckX + 16, deckY - 24);
+    renderCtx.lineTo(deckX + deckW - 16, deckY - 24);
+    renderCtx.moveTo(deckX + 16, deckY - 13);
+    renderCtx.lineTo(deckX + deckW - 16, deckY - 13);
+    renderCtx.stroke();
+
+    // Coastal pier deck timber/steel plank surface
+    const woodGrad = renderCtx.createLinearGradient(0, deckY, 0, deckY + deckH);
+    woodGrad.addColorStop(0, "#9b7653");
+    woodGrad.addColorStop(0.45, "#745238");
+    woodGrad.addColorStop(1, "#4a3222");
+    renderCtx.fillStyle = woodGrad;
+    renderCtx.strokeStyle = "rgba(255, 224, 186, 0.35)";
+    renderCtx.lineWidth = 1.4;
+    renderCtx.beginPath();
+    renderCtx.roundRect(deckX, deckY, deckW, deckH, [4, 4, 2, 2]);
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    // Cyan deck edge instrumentation trim strip
+    renderCtx.fillStyle = "#38bdf8";
+    renderCtx.fillRect(deckX + 8, deckY + 12, deckW - 16, 2.5);
+
+    // Coastal barometric pressure pedestal & dial housing
+    const pedX = 788;
+    renderCtx.fillStyle = "#1e3a5c";
+    renderCtx.strokeStyle = "#8bc8e8";
+    renderCtx.lineWidth = 1.5;
+    renderCtx.beginPath();
+    renderCtx.roundRect(pedX - 24, deckY - 36, 48, 36, [4, 4, 0, 0]);
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    // Glowing barometer dial face
+    const dialY = deckY - 56;
+    renderCtx.fillStyle = "#081c33";
+    renderCtx.strokeStyle = "#4cc9f0";
+    renderCtx.lineWidth = 2.5;
+    renderCtx.beginPath();
+    renderCtx.arc(pedX, dialY, 22, 0, Math.PI * 2);
+    renderCtx.fill();
+    renderCtx.stroke();
+
+    // Barometer scale arc ticks
+    renderCtx.strokeStyle = "rgba(180, 232, 255, 0.65)";
+    renderCtx.lineWidth = 1.4;
+    for (let t = 0; t <= 6; t += 1) {
+      const a = Math.PI * 0.8 + (t / 6) * Math.PI * 1.4;
+      renderCtx.beginPath();
+      renderCtx.moveTo(pedX + Math.cos(a) * 14, dialY + Math.sin(a) * 14);
+      renderCtx.lineTo(pedX + Math.cos(a) * 18, dialY + Math.sin(a) * 18);
+      renderCtx.stroke();
+    }
+
+    // Animated barometer needle responding to target pressure
+    const pressureHpa = gameState.targetWeather ? gameState.targetWeather.pressureHpa : 1013;
+    const pressureNorm = Math.max(0, Math.min(1, (pressureHpa - 980) / 50));
+    const needleAngle =
+      Math.PI * 0.8 + pressureNorm * Math.PI * 1.4 + Math.sin(gameState.elapsed * 1.5) * 0.08;
+    renderCtx.strokeStyle = "#fbbf24";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(pedX, dialY);
+    renderCtx.lineTo(pedX + Math.cos(needleAngle) * 14, dialY + Math.sin(needleAngle) * 14);
+    renderCtx.stroke();
+    renderCtx.fillStyle = "#e6f5ff";
+    renderCtx.beginPath();
+    renderCtx.arc(pedX, dialY, 2.8, 0, Math.PI * 2);
+    renderCtx.fill();
+
+    // Small coastal weather mast on far right end of deck
+    renderCtx.strokeStyle = "#dcebf7";
+    renderCtx.lineWidth = 2;
+    renderCtx.beginPath();
+    renderCtx.moveTo(884, deckY);
+    renderCtx.lineTo(884, deckY - 62);
+    renderCtx.stroke();
+    const sensorGlow = 0.55 + 0.45 * Math.sin(gameState.elapsed * 2.6 + 1.2);
+    renderCtx.fillStyle = `rgba(251, 191, 36, ${sensorGlow.toFixed(3)})`;
+    renderCtx.beginPath();
+    renderCtx.arc(884, deckY - 64, 4, 0, Math.PI * 2);
+    renderCtx.fill();
+
+    // Bobbing sea-pressure buoy in water just below deck right side
+    const buoyX = 918;
+    const buoyY = 442 + Math.sin(gameState.elapsed * 2.1) * 3.5;
+    renderCtx.fillStyle = "#ef4444";
+    renderCtx.beginPath();
+    renderCtx.ellipse(buoyX, buoyY, 10, 6, 0, 0, Math.PI * 2);
+    renderCtx.fill();
+    renderCtx.fillStyle = "#fef08a";
+    renderCtx.fillRect(buoyX - 1.5, buoyY - 12, 3, 9);
+    renderCtx.strokeStyle = "rgba(190, 240, 255, 0.55)";
+    renderCtx.lineWidth = 1.2;
+    renderCtx.beginPath();
+    renderCtx.ellipse(buoyX, buoyY + 4, 15, 3, 0, 0, Math.PI * 2);
+    renderCtx.stroke();
+
+    drawZoneLabel(renderCtx, ZONES.pressureDeck.label, centerX, 456, "rgba(251, 191, 36, 0.7)");
   }
 
   function drawStars() {
@@ -364,8 +1169,11 @@
     const { stars } = gameState.entities;
     for (let i = 0; i < stars.length; i += 1) {
       const star = stars[i];
-      const twinkle = 0.35 + 0.45 * (0.5 + 0.5 * Math.sin(gameState.elapsed * 1.3 + star.phase));
-      ctx.fillStyle = `rgba(210, 232, 255, ${twinkle.toFixed(3)})`;
+      if (star.y > 190) {
+        continue;
+      }
+      const twinkle = 0.14 + 0.22 * (0.5 + 0.5 * Math.sin(gameState.elapsed * 1.3 + star.phase));
+      ctx.fillStyle = `rgba(235, 248, 255, ${twinkle.toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(star.x, star.y, star.radius, 0, Math.PI * 2);
       ctx.fill();
@@ -385,172 +1193,16 @@
         streak.x,
         streak.y
       );
-      grad.addColorStop(0, "rgba(120, 210, 255, 0)");
-      grad.addColorStop(1, `rgba(120, 210, 255, ${streak.alpha})`);
+      grad.addColorStop(0, "rgba(220, 246, 255, 0)");
+      grad.addColorStop(1, `rgba(220, 246, 255, ${(streak.alpha * 1.6).toFixed(3)})`);
       ctx.strokeStyle = grad;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.moveTo(streak.x - streak.length, streak.y);
       ctx.lineTo(streak.x, streak.y);
       ctx.stroke();
     }
     ctx.restore();
-  }
-
-  function drawTerrainAndStation() {
-    const horizonY = 412;
-
-    // Distant ridge silhouette
-    ctx.fillStyle = "#09182e";
-    ctx.beginPath();
-    ctx.moveTo(0, horizonY);
-    ctx.lineTo(130, 386);
-    ctx.lineTo(255, 400);
-    ctx.lineTo(395, 374);
-    ctx.lineTo(540, 396);
-    ctx.lineTo(680, 378);
-    ctx.lineTo(820, 395);
-    ctx.lineTo(LOGICAL_WIDTH, 382);
-    ctx.lineTo(LOGICAL_WIDTH, LOGICAL_HEIGHT);
-    ctx.lineTo(0, LOGICAL_HEIGHT);
-    ctx.closePath();
-    ctx.fill();
-
-    // Foreground ground plane
-    const ground = ctx.createLinearGradient(0, horizonY, 0, LOGICAL_HEIGHT);
-    ground.addColorStop(0, "#0c203c");
-    ground.addColorStop(1, "#060f1e");
-    ctx.fillStyle = ground;
-    ctx.fillRect(0, horizonY, LOGICAL_WIDTH, LOGICAL_HEIGHT - horizonY);
-
-    ctx.strokeStyle = "rgba(76, 201, 240, 0.25)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.moveTo(0, horizonY + 0.5);
-    ctx.lineTo(LOGICAL_WIDTH, horizonY + 0.5);
-    ctx.stroke();
-
-    // Central weather station mast
-    const cx = LOGICAL_WIDTH * 0.5;
-    const baseY = horizonY;
-
-    // Expanding sensor radar pulse
-    const pulseRadius = 26 + gameState.radarPhase * 150;
-    const pulseAlpha = (1 - gameState.radarPhase) * 0.34;
-    ctx.save();
-    ctx.strokeStyle = `rgba(76, 201, 240, ${pulseAlpha.toFixed(3)})`;
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.arc(cx, baseY - 122, pulseRadius, 0, Math.PI * 2);
-    ctx.stroke();
-    ctx.restore();
-
-    // Base platform
-    ctx.fillStyle = "#142c4f";
-    ctx.strokeStyle = "rgba(130, 185, 245, 0.35)";
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.roundRect(cx - 56, baseY - 16, 112, 16, [4, 4, 0, 0]);
-    ctx.fill();
-    ctx.stroke();
-
-    // Instrument housing box
-    ctx.fillStyle = "#193660";
-    ctx.beginPath();
-    ctx.roundRect(cx - 26, baseY - 58, 52, 42, 4);
-    ctx.fill();
-    ctx.stroke();
-
-    // Glowing indicator slit on housing
-    ctx.fillStyle = "rgba(76, 201, 240, 0.8)";
-    ctx.fillRect(cx - 12, baseY - 42, 24, 3);
-
-    // Lattice mast pole
-    ctx.strokeStyle = "#8ab4e6";
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    ctx.moveTo(cx - 8, baseY - 58);
-    ctx.lineTo(cx, baseY - 140);
-    ctx.lineTo(cx + 8, baseY - 58);
-    ctx.moveTo(cx - 32, baseY - 108);
-    ctx.lineTo(cx + 32, baseY - 108);
-    ctx.stroke();
-
-    // Cross braces
-    ctx.strokeStyle = "rgba(138, 180, 230, 0.45)";
-    ctx.lineWidth = 1.25;
-    ctx.beginPath();
-    ctx.moveTo(cx - 6, baseY - 76);
-    ctx.lineTo(cx + 5, baseY - 92);
-    ctx.moveTo(cx + 6, baseY - 76);
-    ctx.lineTo(cx - 5, baseY - 92);
-    ctx.stroke();
-
-    // Rotating anemometer cups on left crossbar
-    const anemX = cx - 32;
-    const anemY = baseY - 118;
-    ctx.strokeStyle = "#b8d4f5";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(anemX, baseY - 108);
-    ctx.lineTo(anemX, anemY);
-    ctx.stroke();
-
-    for (let i = 0; i < 3; i += 1) {
-      const angle = gameState.anemometerPhase + (i * Math.PI * 2) / 3;
-      const cupOffsetX = Math.cos(angle) * 14;
-      const cupScale = 0.65 + 0.35 * (Math.sin(angle) * 0.5 + 0.5);
-      ctx.strokeStyle = "rgba(184, 212, 245, 0.75)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(anemX, anemY);
-      ctx.lineTo(anemX + cupOffsetX, anemY);
-      ctx.stroke();
-
-      ctx.fillStyle = "#4cc9f0";
-      ctx.beginPath();
-      ctx.arc(anemX + cupOffsetX, anemY, 3.2 * cupScale, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // Wind vane on right crossbar
-    const vaneX = cx + 32;
-    const vaneY = baseY - 118;
-    ctx.strokeStyle = "#b8d4f5";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(vaneX, baseY - 108);
-    ctx.lineTo(vaneX, vaneY);
-    ctx.stroke();
-
-    ctx.save();
-    ctx.translate(vaneX, vaneY);
-    ctx.rotate(gameState.windAngle);
-    ctx.strokeStyle = "#e6f1ff";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(-14, 0);
-    ctx.lineTo(14, 0);
-    ctx.stroke();
-    ctx.fillStyle = "#34d399";
-    ctx.beginPath();
-    ctx.moveTo(16, 0);
-    ctx.lineTo(9, -4);
-    ctx.lineTo(9, 4);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    // Top beacon
-    const beaconGlow = 0.55 + 0.45 * Math.sin(gameState.elapsed * 3.2);
-    ctx.fillStyle = `rgba(76, 201, 240, ${beaconGlow.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.arc(cx, baseY - 142, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = "#e6f8ff";
-    ctx.beginPath();
-    ctx.arc(cx, baseY - 142, 2, 0, Math.PI * 2);
-    ctx.fill();
   }
 
   function drawHudOverlay() {
@@ -620,10 +1272,9 @@
   }
 
   function render() {
-    drawSkyAndGrid();
+    drawBackground(ctx);
     drawStars();
     drawWindStreaks();
-    drawTerrainAndStation();
     drawHudOverlay();
   }
 
@@ -707,8 +1358,10 @@
   // Expose controlled API for inspection and upcoming UI/state hooks
   window.WeatherStation = Object.freeze({
     GameStates,
+    ZONES,
     gameState,
     resetLevel,
+    drawBackground,
     setState(nextState) {
       if (Object.values(GameStates).includes(nextState)) {
         gameState.status = nextState;
