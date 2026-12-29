@@ -132,6 +132,62 @@
         </div>
       </div>
 
+      <div class="prediction-bar" id="predictionBar" role="region" aria-label="Forecast Prediction Panel">
+        <div class="prediction-heading">
+          <span class="prediction-label">Forecast</span>
+          <span class="sensor-progress" id="sensorProgress" aria-live="polite">0/3</span>
+        </div>
+
+        <div class="prediction-choices" role="group" aria-label="Weather choice buttons">
+          <button
+            type="button"
+            class="weather-choice-btn"
+            data-weather="SUNNY"
+            aria-pressed="false"
+          >
+            <span class="choice-icon" aria-hidden="true">☀</span>
+            <span>Sunny</span>
+          </button>
+          <button
+            type="button"
+            class="weather-choice-btn"
+            data-weather="WINDY"
+            aria-pressed="false"
+          >
+            <span class="choice-icon" aria-hidden="true">〰</span>
+            <span>Windy</span>
+          </button>
+          <button
+            type="button"
+            class="weather-choice-btn"
+            data-weather="RAINY"
+            aria-pressed="false"
+          >
+            <span class="choice-icon" aria-hidden="true">☂</span>
+            <span>Rainy</span>
+          </button>
+          <button
+            type="button"
+            class="weather-choice-btn"
+            data-weather="STORMY"
+            aria-pressed="false"
+          >
+            <span class="choice-icon" aria-hidden="true">⚡</span>
+            <span>Stormy</span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          class="hud-btn submit-forecast-btn"
+          id="submitForecastBtn"
+          disabled
+          title="Deploy WIND, TEMP, and PRESSURE sensors before submitting"
+        >
+          Submit Forecast
+        </button>
+      </div>
+
       <footer class="station-footer">
         <span class="footer-label">Core loop initialized (clamped dt ≤ 0.05s)</span>
         <span class="footer-hint" id="resolutionReadout">Scale: 1.00× DPR</span>

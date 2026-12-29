@@ -26,6 +26,15 @@
   const winReplayBtn = document.getElementById("winReplayBtn");
   const loseRestartBtn = document.getElementById("loseRestartBtn");
 
+  // Forecast prediction panel elements
+  const sensorProgressEl = document.getElementById("sensorProgress");
+  const submitForecastBtn = document.getElementById("submitForecastBtn");
+  const weatherChoiceBtns = Array.from(
+    typeof document.querySelectorAll === "function"
+      ? document.querySelectorAll(".weather-choice-btn")
+      : []
+  );
+
   if (!canvas || !canvasStage) {
     throw new Error("Required canvas elements were not found in the DOM.");
   }
@@ -568,6 +577,7 @@
     attemptsLeft: DEFAULT_ATTEMPTS,
     targetWeather: initialTargetWeather,
     deployedSensor: null,
+    selectedForecast: null,
     mountingSlots,
     hoveredSensor: null,
     draggedSensor: null,
@@ -646,6 +656,7 @@
     gameState.attemptsLeft = DEFAULT_ATTEMPTS;
     gameState.targetWeather = createTargetWeather(normalizedLevel, patternKey || null);
     gameState.deployedSensor = null;
+    gameState.selectedForecast = null;
     gameState.hoveredSensor = null;
     gameState.draggedSensor = null;
     gameState.activePointerId = null;
@@ -719,6 +730,50 @@
     }
   }
 
+  const REQUIRED_SENSOR_TYPES = Object.freeze(["WIND", "TEMP", "PRESSURE"]);
+
+  function getDeployedSensorCount() {
+    let count = 0;
+    for (let i = 0; i < REQUIRED_SENSOR_TYPES.length; i += 1) {
+      const slotType = REQUIRED_SENSOR_TYPES[i];
+      const slot = mountingSlots.find((s) => s.id === slotType);
+      if (slot && slot.occupiedBy && slot.occupiedBy.deployed) {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  function areAllSensorsDeployed() {
+    return getDeployedSensorCount() === REQUIRED_SENSOR_TYPES.length;
+  }
+
+  function syncPredictionPanel() {
+    const deployedCount = getDeployedSensorCount();
+    const allDeployed = deployedCount === REQUIRED_SENSOR_TYPES.length;
+
+    if (sensorProgressEl) {
+      sensorProgressEl.textContent = `${deployedCount}/${REQUIRED_SENSOR_TYPES.length}`;
+      sensorProgressEl.classList.toggle("is-ready", allDeployed);
+    }
+
+    for (let i = 0; i < weatherChoiceBtns.length; i += 1) {
+      const btn = weatherChoiceBtns[i];
+      const weatherKey = btn.dataset ? btn.dataset.weather : btn.getAttribute("data-weather");
+      const isSelected = weatherKey === gameState.selectedForecast;
+      btn.classList.toggle("is-selected", isSelected);
+      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    }
+
+    if (submitForecastBtn) {
+      const canSubmit = allDeployed && isPlayState();
+      submitForecastBtn.disabled = !canSubmit;
+      submitForecastBtn.title = allDeployed
+        ? "Submit your forecast prediction"
+        : "Deploy WIND, TEMP, and PRESSURE sensors before submitting";
+    }
+  }
+
   function updateDomReadout() {
     if (resolutionReadoutEl) {
       resolutionReadoutEl.textContent =
@@ -752,6 +807,7 @@
     }
 
     syncOverlays();
+    syncPredictionPanel();
   }
 
   function update(dt) {
@@ -2440,6 +2496,30 @@
         resetLevel(gameState.currentLevel);
       });
     }
+
+    for (let i = 0; i < weatherChoiceBtns.length; i += 1) {
+      const btn = weatherChoiceBtns[i];
+      btn.addEventListener("click", () => {
+        if (!isPlayState()) {
+          return;
+        }
+        const weatherKey = btn.dataset ? btn.dataset.weather : btn.getAttribute("data-weather");
+        if (weatherKey && WEATHER_PATTERNS[weatherKey]) {
+          gameState.selectedForecast = weatherKey;
+          syncPredictionPanel();
+        }
+      });
+    }
+
+    if (submitForecastBtn) {
+      submitForecastBtn.addEventListener("click", () => {
+        if (!isPlayState() || !areAllSensorsDeployed() || !gameState.selectedForecast) {
+          return;
+        }
+        // Hook ready for forecast evaluation, scoring, and WIN/LOSE progression
+        syncPredictionPanel();
+      });
+    }
   }
 
   function init() {
@@ -2472,6 +2552,7 @@
     drawTelemetryReadouts,
     getCanvasPos,
     checkSlotCollision,
+    areAllSensorsDeployed,
     setState(nextState) {
       if (Object.values(GameStates).includes(nextState)) {
         gameState.status = nextState;
